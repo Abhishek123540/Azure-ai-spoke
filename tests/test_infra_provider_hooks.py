@@ -337,7 +337,7 @@ provider = os.environ.get("HOOK_PROVIDER", "terraform")
 provider_path = os.environ.get("HOOK_PROVIDER_PATH", "infra/foundation")
 provider_module = os.environ.get("HOOK_PROVIDER_MODULE", "foundation")
 diagnostic = (root / "infra/shared/main.parameters.json" if provider == "terraform"
-              else root / provider_path / (provider_module + ".parameters.json"))
+              else root / ".azure/main.parameters.json")
 
 def record(event):
     with trace.open("a", encoding="utf-8") as stream:
@@ -466,8 +466,11 @@ elif module == "config.deployment.composition":
     assert os.environ["AZURE_PRIVATE_ENDPOINT_NAMES"] == private_endpoint_names_json
     assert Path(argument("--input")) == root / "main.parameters.json"
     assert Path(argument("--output")) == diagnostic
+    if provider == "bicep":
+        assert Path(argument("--bicepparam-output")) == root / provider_path / (provider_module + ".bicepparam")
     if failure == "inputs":
         sys.exit(17)
+    diagnostic.parent.mkdir(parents=True, exist_ok=True)
     diagnostic.write_text(
         json.dumps({"parameters": {
             "location": {"value": "eastus2"},
@@ -531,11 +534,11 @@ def test_complete_hook_prepares_selected_inputs_and_short_circuits(
         entrypoint.parent.mkdir(parents=True)
         entrypoint.touch()
         if provider_path == "infra/bicep":
-            seed = entrypoint.with_name("main.parameters.json")
-            seed.write_text('{"parameters": {}}', encoding="utf-8")
+            seed = entrypoint.with_name("main.bicepparam")
+            seed.write_text("using './main.bicep'\n", encoding="utf-8")
             subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
             subprocess.run(
-                ["git", "-C", str(tmp_path), "add", "infra/bicep/main.parameters.json"],
+                ["git", "-C", str(tmp_path), "add", "infra/bicep/main.bicepparam"],
                 check=True,
             )
     for name in ("manifest.json", "azure.yaml", "app-definition.json", "main.parameters.json"):
@@ -578,7 +581,7 @@ def test_complete_hook_prepares_selected_inputs_and_short_circuits(
         "HOOK_PROVIDER_MODULE": provider_module,
         "HOOK_DIAGNOSTIC": str(tmp_path / (
             "infra/shared/main.parameters.json" if provider == "terraform"
-            else f"{provider_path}/{provider_module}.parameters.json"
+            else ".azure/main.parameters.json"
         )),
     }
     if shell == "pwsh":
@@ -635,13 +638,13 @@ def test_complete_hook_prepares_selected_inputs_and_short_circuits(
         native = tmp_path / "infra" / "foundation" / "foundation.tfvars.json"
         assert json.loads(native.read_text(encoding="utf-8"))["literal"] == literal
     if failure == "none" and provider == "bicep":
-        diagnostic = tmp_path / provider_path / (provider_module + ".parameters.json")
+        diagnostic = tmp_path / ".azure/main.parameters.json"
         assert json.loads(diagnostic.read_text(encoding="utf-8-sig"))["parameters"]["location"]["value"] == "eastus2"
         assert not (tmp_path / "infra/shared/main.parameters.json").exists()
         if provider_path == "infra/bicep":
             indexed = subprocess.run(
                 ["git", "-C", str(tmp_path), "ls-files", "-v", "--",
-                 "infra/bicep/main.parameters.json"],
+                 "infra/bicep/main.bicepparam"],
                 check=True, capture_output=True, text=True,
             )
             assert indexed.stdout.startswith("S "), indexed.stdout

@@ -94,8 +94,8 @@ imports, lifecycle hooks, validation consumers and active CI in the same change.
 Keep upstream baseline checkouts at their original upstream layout.
 
 Before updating an existing checkout, clear only the old parameter seed's
-skip-worktree flag and preserve any private local input outside tracked source.
-Bicep uses `infra/bicep/main.parameters.json` after the update. Terraform's native
+skip-worktree flag (`infra/bicep/main.parameters.json`, now removed) and preserve any private local input outside tracked source.
+Bicep uses `infra/bicep/main.bicepparam` after the update, generated from the composed `.azure/main.parameters.json`. Terraform's native
 input, state backend address, resource ownership and private bindings do not move.
 Regenerate diagnostic parameters through the normal preprovision lifecycle.
 

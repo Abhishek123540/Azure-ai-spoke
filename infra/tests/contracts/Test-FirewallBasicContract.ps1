@@ -45,9 +45,10 @@ try {
     Assert-Equal 'diagnostics preserved on active firewall' $f.resources.firewallDiagnostics.condition "[and(and(parameters('deployAzureFirewall'), parameters('networkIsolation')), parameters('hasEffectiveLaw'))]"
     $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MainFile))
     $bindings = (Get-Content (Join-Path $root 'main.parameters.json') -Raw | ConvertFrom-Json -AsHashtable).parameters
-    $seed = (Get-Content (Join-Path (Split-Path -Parent $MainFile) 'main.parameters.json') -Raw | ConvertFrom-Json -AsHashtable).parameters
+    $seedText = Get-Content (Join-Path (Split-Path -Parent $MainFile) 'main.bicepparam') -Raw
     foreach ($key in 'azureFirewallSku', 'azureFirewallManagementSubnetName', 'azureFirewallManagementSubnetPrefix', 'deployAzureFirewallSubnet', 'deployAzureFirewallManagementSubnet', 'deployGatewaySubnet') {
-        Assert-Equal "$key native seed/root transport agrees" $seed[$key] $bindings[$key]
+        Assert-Equal "$key root binding exists" ($null -ne $bindings[$key]) $true
+        Assert-Equal "$key declared by the Bicep seed" ([bool]($seedText -match "(?m)^param $key ")) $true
     }
 
     # Compare production preflight selection with the exact native expressions

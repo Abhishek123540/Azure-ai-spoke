@@ -151,9 +151,8 @@ try {
 
     $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Resolve-Path -LiteralPath $MainFile).Path))
     $rootParams = (Get-Content -LiteralPath (Join-Path $repoRoot 'main.parameters.json') -Raw | ConvertFrom-Json -AsHashtable -Depth 100).parameters
-    $bicepSeedParams = (Get-Content -LiteralPath (Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $MainFile).Path) 'main.parameters.json') -Raw | ConvertFrom-Json -AsHashtable -Depth 100).parameters
-    Assert-Equal 'Root main.parameters.json exposes DEPLOY_MODEL_DEPLOYMENTS=true' $rootParams.deployModelDeployments @{ value = '${DEPLOY_MODEL_DEPLOYMENTS=true}' }
-    Assert-Equal 'Bicep seed main.parameters.json matches root deployModelDeployments' $bicepSeedParams.deployModelDeployments $rootParams.deployModelDeployments
+    $bicepSeedText = Get-Content -LiteralPath (Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $MainFile).Path) 'main.bicepparam') -Raw
+    Assert-Equal 'Bicep seed main.bicepparam matches root deployModelDeployments default' ([bool]($bicepSeedText -match [regex]::Escape("param deployModelDeployments = bool(readEnvironmentVariable('DEPLOY_MODEL_DEPLOYMENTS', 'true'))"))) $true
 
     # 2. Verify compiled ARM expressions match the exact projection rule.
     $projection = Get-ModelDeploymentsOptionalProjection

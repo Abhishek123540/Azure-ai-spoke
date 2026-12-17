@@ -31,7 +31,7 @@
 
 .PARAMETER ParametersFile
     Path to the effective parameter envelope. Defaults to
-    `infra/bicep/main.parameters.json` relative to the project root.
+    `.azure/main.parameters.json` relative to the project root.
     Lifecycle hooks pass the selected Bicep module's composed file or
     Terraform's diagnostic-only `infra/shared/main.parameters.json` explicitly.
 
@@ -90,7 +90,7 @@ $ErrorActionPreference = 'Stop'
 # --------------------------------------------------------------------------
 if ($Skip -or $env:PREFLIGHT_SKIP -eq 'true' -or $env:PREFLIGHT_SKIP -eq '1') {
     if (-not $ParametersFile) {
-        $ParametersFile = Join-Path $PSScriptRoot '../../infra/bicep/main.parameters.json'
+        $ParametersFile = Join-Path $PSScriptRoot '../../.azure/main.parameters.json'
     }
     try {
         $skipDocument = Get-Content -LiteralPath $ParametersFile -Raw | ConvertFrom-Json -ErrorAction Stop
@@ -2570,7 +2570,7 @@ function Test-PostgreSqlBasicVnet {
 }
 
 if (-not $ParametersFile) {
-    $ParametersFile = Join-Path $PSScriptRoot '../../infra/bicep/main.parameters.json'
+    $ParametersFile = Join-Path $PSScriptRoot '../../.azure/main.parameters.json'
 }
 
 Write-Host "[preflight] Parameters file: $ParametersFile"

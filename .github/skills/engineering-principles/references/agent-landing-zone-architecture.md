@@ -17,8 +17,8 @@ Preserve these boundaries:
   no separate source pin (ADR-0042).
 - `contracts/` contains shared versioned schemas.
 - `infra/` is repository-owned foundation source, changed only through reviewed edits;
-  `infra/bicep/main.parameters.json` is a tracked seed regenerated locally by
-  `preProvision`; generated private values must not be committed.
+  `infra/bicep/main.bicepparam` is a tracked seed regenerated locally by
+  `preProvision` from the composed `.azure/main.parameters.json`; generated private values must not be committed.
 - `infra/bicep/main.bicep` and `infra/terraform` implement the same platform contract.
   Assess every infrastructure change in both directions and update affected
   counterparts in the same coordinated change.

@@ -25,7 +25,7 @@ This repository is the **spoke** side of a hub-and-spoke setup. It provisions th
 
 | Path | What it contains |
 |---|---|
-| [infra/](infra/) | Bicep infrastructure-as-code, including [infra/bicep/main.bicep](infra/bicep/main.bicep) and [main.parameters.json](infra/bicep/main.parameters.json) |
+| [infra/](infra/) | Bicep infrastructure-as-code, including [infra/bicep/main.bicep](infra/bicep/main.bicep) and the parameter source [main.parameters.json](main.parameters.json) |
 | [azure.yaml](azure.yaml) | Azure Developer CLI (`azd`) project definition |
 | [manifest.json](manifest.json) | Pinned component versions for this release |
 | [docs/](docs/) and [samples/](samples/) | Documentation and sample code |

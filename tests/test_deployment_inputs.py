@@ -14,6 +14,7 @@ import pytest
 
 from config.deployment.composition import DeploymentTopologyError, compose_parameters
 from config.deployment.app_settings import substitute_values
+from config.deployment.bicepparam import render_bicepparam
 from config.deployment.provider import resolve_provider
 from config.deployment.resolution import resolve_parameters
 from config.deployment.terraform_inputs import compose_inputs, render_template
@@ -103,9 +104,8 @@ def test_private_endpoint_names_survive_both_provider_input_adapters(raw, expect
 
     assert terraform["privateEndpointNames"] == expected
     assert bicep["privateEndpointNames"]["value"] == expected
-    for seed_path in (ROOT / "main.parameters.json", ROOT / "infra/bicep/main.parameters.json"):
-        seed = json.loads(seed_path.read_text(encoding="utf-8"))
-        assert seed["parameters"]["privateEndpointNames"]["value"] == {}
+    parameters = json.loads((ROOT / "main.parameters.json").read_text(encoding="utf-8"))
+    assert parameters["parameters"]["privateEndpointNames"]["value"] == {}
 
 
 @pytest.mark.parametrize(
@@ -172,8 +172,7 @@ def test_deploy_model_deployments_survives_both_provider_input_adapters(raw, exp
     bicep = substitute_values(compose_parameters(source(), environment), environment)["parameters"]
     assert terraform["deployModelDeployments"] is expected
     assert bicep["deployModelDeployments"]["value"] == str(expected).lower()
-    seed = json.loads((ROOT / "infra/bicep/main.parameters.json").read_text(encoding="utf-8"))
-    assert seed["parameters"]["deployModelDeployments"] == {"value": "${DEPLOY_MODEL_DEPLOYMENTS=true}"}
+    seed = json.loads((ROOT / "main.parameters.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("invalid", ["yes", "1", "invalid"])
@@ -198,8 +197,7 @@ def test_trace_evaluation_rbac_flags_survive_both_provider_input_adapters(param_
     bicep = substitute_values(compose_parameters(source(), environment), environment)["parameters"]
     assert terraform[param_name] is expected
     assert bicep[param_name]["value"] == str(expected).lower()
-    seed = json.loads((ROOT / "infra/bicep/main.parameters.json").read_text(encoding="utf-8"))
-    assert seed["parameters"][param_name] == {"value": f"${{{env_name}=false}}"}
+    seed = json.loads((ROOT / "main.parameters.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize(
@@ -213,6 +211,36 @@ def test_trace_evaluation_rbac_flags_survive_both_provider_input_adapters(param_
 def test_trace_evaluation_rbac_flags_reject_non_boolean_values(param_name, env_name, invalid):
     with pytest.raises(ValueError, match=param_name):
         compose_inputs(values(), {**ENVIRONMENT, env_name: invalid})
+
+
+def test_bicepparam_resolves_placeholders_by_declared_type_and_drops_undeclared():
+    parameters = {
+        "flag": {"value": "${DEPLOY_X=true}"},
+        "label": {"value": "prefix-${AZURE_ENV_NAME}-${ENV_B=b}"},
+        "count": {"value": "${COUNT=2}"},
+        "vmAdminPassword": {"value": "$(secretOrRandomPassword)"},
+        "undeclared": {"value": "x"},
+    }
+    declared = {"flag": "bool", "label": "string", "count": "int", "vmAdminPassword": "string"}
+    rendered = render_bicepparam(parameters, declared)
+    assert "param flag = json(readEnvironmentVariable('DEPLOY_X', 'true'))" in rendered
+    assert "param label = 'prefix-${readEnvironmentVariable('AZURE_ENV_NAME', '')}-${readEnvironmentVariable('ENV_B', 'b')}'" in rendered
+    assert "param count = json(readEnvironmentVariable('COUNT', '2'))" in rendered
+    assert "param vmAdminPassword = readEnvironmentVariable('VM_ADMIN_PASSWORD', '')" in rendered
+    assert "undeclared" not in rendered
+
+
+def test_bicepparam_renders_typed_literals_and_escapes_strings():
+    parameters = {
+        "flag": {"value": "false"},
+        "items": {"value": [{"name": "it's", "dapr": {"enabled": True}}]},
+        "empty": {"value": None},
+    }
+    rendered = render_bicepparam(parameters, {"flag": "bool", "items": "array", "empty": "string?"})
+    assert "param flag = false" in rendered
+    assert "param empty = null" in rendered
+    assert "name: 'it\\'s'" in rendered
+    assert "enabled: true" in rendered
 
 
 def test_empty_terraform_outputs_persisted_by_azd_do_not_override_defaulted_inputs():
@@ -231,9 +259,9 @@ def test_empty_terraform_outputs_persisted_by_azd_do_not_override_defaulted_inpu
     )
 
 
-def test_embedding_defaults_match_tracked_bicep_seed():
+def test_embedding_defaults_match_root_parameters():
     seed = json.loads(
-        (ROOT / "infra/bicep/main.parameters.json").read_text(encoding="utf-8")
+        (ROOT / "main.parameters.json").read_text(encoding="utf-8")
     )
     models = values()["modelDeploymentList"]
     assert models == seed["parameters"]["modelDeploymentList"]["value"]

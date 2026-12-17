@@ -102,19 +102,27 @@ if [ $? -ne 0 ]; then
 fi
 # END infrastructure provider validation
 
-# Bicep composition follows azd's selected path/module. Terraform's separate
-# parameter envelope is only diagnostic input for the shared preflights.
-PARAMETER_DESTINATION="$(printf '%s' "$PROVIDER_OUTPUT" | "$PYTHON_CMD" -c '
+# Bicep composition follows azd's selected path/module. The composed parameters stay in
+# .azure/ (git-ignored); the tracked-path main.bicepparam is what azd's Bicep provider reads.
+# Terraform's separate parameter envelope is only diagnostic input for the shared preflights.
+PROVIDER_PATHS="$(printf '%s' "$PROVIDER_OUTPUT" | "$PYTHON_CMD" -c '
 import json, sys
 from pathlib import Path
 provider = json.load(sys.stdin)
 root = Path(sys.argv[1])
 if provider["provider"] == "bicep":
-    print((root / provider["path"] / (provider["module"] + ".parameters.json")).resolve())
+    bicep_dir = root / provider["path"]
+    print((root / ".azure/main.parameters.json").resolve())
+    print((bicep_dir / (provider["module"] + ".bicep")).resolve())
+    print((bicep_dir / (provider["module"] + ".bicepparam")).resolve())
 else:
     print(root / "infra/shared/main.parameters.json")
+    print("")
+    print("")
 ' "$PROJECT_ROOT")" || exit 1
-MAIN_BICEP="${PARAMETER_DESTINATION%.parameters.json}.bicep"
+PARAMETER_DESTINATION="$(printf '%s\n' "$PROVIDER_PATHS" | sed -n '1p')"
+MAIN_BICEP="$(printf '%s\n' "$PROVIDER_PATHS" | sed -n '2p')"
+BICEP_PARAMETER_DESTINATION="$(printf '%s\n' "$PROVIDER_PATHS" | sed -n '3p')"
 
 ###############################################################################
 # Application definition: validate and bind before any Azure change.
@@ -259,6 +267,27 @@ eval "$MCP_CAPTURE_EXPORTS"
 
 echo "${CYAN}Composing Agent Landing Zone deployment mode...${NC}"
 HOSTED_SOURCE_COMMIT="$("$PYTHON_CMD" -c 'import json,sys; print(next(c["commit"] for c in json.load(open(sys.argv[1], encoding="utf-8"))["components"] if c["name"].endswith("-orchestrator")))' "$PROJECT_ROOT/manifest.json")"
+if [ "$INFRA_PROVIDER" = "bicep" ] && [ -z "${VM_ADMIN_PASSWORD:-}" ]; then
+    # azd resolved $(secretOrRandomPassword) for JSON inputs; generate and persist the VM admin
+    # password once so main.bicepparam can read it from the azd environment.
+    VM_ADMIN_PASSWORD="$("$PYTHON_CMD" -c '
+import secrets, string
+classes = [string.ascii_uppercase, string.ascii_lowercase, string.digits, "!#%+-=?@^_"]
+chars = [secrets.choice(chars_class) for chars_class in classes]
+alphabet = "".join(classes)
+chars += [secrets.choice(alphabet) for _ in range(24 - len(chars))]
+secrets.SystemRandom().shuffle(chars)
+print("".join(chars))
+')" || exit 1
+    if [ -n "${AZURE_ENV_NAME:-}" ]; then
+        azd env set VM_ADMIN_PASSWORD "$VM_ADMIN_PASSWORD" --environment "$AZURE_ENV_NAME" --no-prompt >/dev/null || {
+            echo "${YELLOW}Error: Failed to persist the generated VM admin password.${NC}"; exit 1; }
+    else
+        azd env set VM_ADMIN_PASSWORD "$VM_ADMIN_PASSWORD" --no-prompt >/dev/null || {
+            echo "${YELLOW}Error: Failed to persist the generated VM admin password.${NC}"; exit 1; }
+    fi
+    export VM_ADMIN_PASSWORD
+fi
 if [ "$INFRA_PROVIDER" = "terraform" ]; then
     AZD_ENVIRONMENT_JSON="$(load_azd_environment_json)" || {
         echo "Cannot reload the selected azd environment before input composition." >&2
@@ -288,7 +317,9 @@ else
         "$PYTHON_CMD" -m config.deployment.composition \
             --input "$PROJECT_ROOT/main.parameters.json" \
             --output "$PARAMETER_DESTINATION" \
-            --hosted-source-commit "$HOSTED_SOURCE_COMMIT"
+            --hosted-source-commit "$HOSTED_SOURCE_COMMIT" \
+            --bicepparam-output "$BICEP_PARAMETER_DESTINATION" \
+            --bicep-file "$MAIN_BICEP"
     )
 fi
 COMPOSE_EXIT=$?
@@ -328,19 +359,14 @@ if [ "$INFRA_PROVIDER" = "terraform" ]; then import_azd_environment; fi
 }
 # END component runtime egress
 
-# The composed infra/bicep/main.parameters.json is environment-specific; hide local
+# The generated infra/bicep/main.bicepparam is environment-specific; hide local
 # regeneration from git status so the committed seed stays untouched.
 if [ "$INFRA_PROVIDER" = "bicep" ] &&
-    [ "$("$PYTHON_CMD" -c '
-from pathlib import Path
-import sys
-print(Path(sys.argv[2]).resolve() == (Path(sys.argv[1]) / "infra/bicep/main.parameters.json").resolve())
-' "$PROJECT_ROOT" "$PARAMETER_DESTINATION")" = "True" ] &&
     command -v git >/dev/null 2>&1 &&
     [ "$(git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ] &&
-    git -C "$PROJECT_ROOT" ls-files --error-unmatch infra/bicep/main.parameters.json >/dev/null 2>&1; then
-    git -C "$PROJECT_ROOT" update-index --skip-worktree infra/bicep/main.parameters.json >/dev/null 2>&1 ||
-        echo "${YELLOW}Note: could not mark infra/bicep/main.parameters.json as skip-worktree; it may appear as modified in git status.${NC}"
+    git -C "$PROJECT_ROOT" ls-files --error-unmatch infra/bicep/main.bicepparam >/dev/null 2>&1; then
+    git -C "$PROJECT_ROOT" update-index --skip-worktree infra/bicep/main.bicepparam >/dev/null 2>&1 ||
+        echo "${YELLOW}Note: could not mark infra/bicep/main.bicepparam as skip-worktree; it may appear as modified in git status.${NC}"
 fi
 
 ###############################################################################

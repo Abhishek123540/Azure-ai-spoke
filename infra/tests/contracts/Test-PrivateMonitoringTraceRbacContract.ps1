@@ -168,7 +168,7 @@ try {
     Assert-Equal 'grantProjectProtectedTraceContentReader defaults to false' $t.parameters.grantProjectProtectedTraceContentReader.defaultValue $false
 
     $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MainFile))
-    foreach ($seedPath in @((Join-Path $repoRoot 'main.parameters.json'), (Join-Path (Split-Path -Parent $MainFile) 'main.parameters.json'))) {
+    foreach ($seedPath in @(Join-Path $repoRoot 'main.parameters.json')) {
         $seedParams = (Get-Content -LiteralPath $seedPath -Raw | ConvertFrom-Json -AsHashtable).parameters
         Assert-Equal "Seed $seedPath maps grantProjectTraceEvaluationReader" $seedParams.grantProjectTraceEvaluationReader.value '${GRANT_PROJECT_TRACE_EVALUATION_READER=false}'
         Assert-Equal "Seed $seedPath maps grantProjectProtectedTraceContentReader" $seedParams.grantProjectProtectedTraceContentReader.value '${GRANT_PROJECT_PROTECTED_TRACE_CONTENT_READER=false}'

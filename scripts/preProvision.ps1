@@ -106,7 +106,9 @@ $infrastructureProvider = $providerProperty.Value
 if ($infrastructureProvider -eq 'bicep') {
     $bicepDirectory = [IO.Path]::GetFullPath($providerConfiguration.path, $projectRoot)
     $mainBicep = Join-Path $bicepDirectory "$($providerConfiguration.module).bicep"
-    $parameterDestination = Join-Path $bicepDirectory "$($providerConfiguration.module).parameters.json"
+    # The composed parameters stay in .azure/ (git-ignored); the tracked-path main.bicepparam is what azd reads.
+    $parameterDestination = Join-Path $projectRoot '.azure/main.parameters.json'
+    $bicepParameterDestination = Join-Path $bicepDirectory "$($providerConfiguration.module).bicepparam"
 } else {
     $parameterDestination = Join-Path $infraDir 'shared/main.parameters.json'
 }
@@ -247,6 +249,26 @@ foreach ($prop in $mcpCapture.PSObject.Properties) {
 }
 
 Write-Host "Composing Agent Landing Zone deployment mode..." -ForegroundColor Cyan
+# azd resolved $(secretOrRandomPassword) for JSON inputs; generate and persist the VM admin
+# password once so main.bicepparam can read it from the azd environment.
+if (-not $env:VM_ADMIN_PASSWORD) {
+    $classes = @('ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!#%+-=?@^_')
+    $all = $classes -join ''
+    $chars = [System.Collections.Generic.List[char]]::new()
+    foreach ($class in $classes) { $chars.Add($class[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($class.Length)]) }
+    while ($chars.Count -lt 24) { $chars.Add($all[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($all.Length)]) }
+    $generatedPassword = -join ($chars | Sort-Object { Get-Random })
+    if ($azureEnvName) {
+        & azd env set VM_ADMIN_PASSWORD $generatedPassword --environment $azureEnvName --no-prompt | Out-Null
+    } else {
+        & azd env set VM_ADMIN_PASSWORD $generatedPassword --no-prompt | Out-Null
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Error: Failed to persist the generated VM admin password." -ForegroundColor Red
+        exit $LASTEXITCODE
+    }
+    $env:VM_ADMIN_PASSWORD = $generatedPassword
+}
 Push-Location $projectRoot
 try {
     $hostedSourceCommit = (
@@ -272,7 +294,9 @@ try {
         Invoke-PythonModule -ModuleName 'config.deployment.composition' -Arguments @(
             '--input', $parameterSource,
             '--output', $parameterDestination,
-            '--hosted-source-commit', $hostedSourceCommit
+            '--hosted-source-commit', $hostedSourceCommit,
+            '--bicepparam-output', $bicepParameterDestination,
+            '--bicep-file', $mainBicep
         )
     }
     if ($LASTEXITCODE -ne 0) {
@@ -307,21 +331,20 @@ Invoke-PythonModule -ModuleName 'config.deployment.egress' -Arguments @('--plan'
 if ($LASTEXITCODE -ne 0) { Write-Error "Component egress planning failed; provisioning has not started."; exit $LASTEXITCODE }
 # END component runtime egress
 
-# The composed infra/bicep/main.parameters.json is environment-specific; hide local
+# The generated infra/bicep/main.bicepparam is environment-specific; hide local
 # regeneration from git status so the committed seed stays untouched.
-if ($infrastructureProvider -eq 'bicep' -and
-    [IO.Path]::GetFullPath($parameterDestination) -eq [IO.Path]::GetFullPath((Join-Path $projectRoot 'infra/bicep/main.parameters.json')) -and
-    (Get-Command git -ErrorAction SilentlyContinue)) {
+if ($infrastructureProvider -eq 'bicep' -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    $bicepParameterRelative = 'infra/bicep/main.bicepparam'
     try {
         $inWorkTree = (& git -C $projectRoot rev-parse --is-inside-work-tree 2>$null)
         if ($LASTEXITCODE -eq 0 -and $inWorkTree -eq 'true') {
-            & git -C $projectRoot ls-files --error-unmatch 'infra/bicep/main.parameters.json' *> $null
+            & git -C $projectRoot ls-files --error-unmatch $bicepParameterRelative *> $null
             if ($LASTEXITCODE -eq 0) {
-                & git -C $projectRoot update-index --skip-worktree 'infra/bicep/main.parameters.json' *> $null
+                & git -C $projectRoot update-index --skip-worktree $bicepParameterRelative *> $null
             }
         }
     } catch {
-        Write-Host "Note: could not mark infra/bicep/main.parameters.json as skip-worktree; it may appear as modified in git status." -ForegroundColor Yellow
+        Write-Host "Note: could not mark $bicepParameterRelative as skip-worktree; it may appear as modified in git status." -ForegroundColor Yellow
     }
     $global:LASTEXITCODE = 0
 }

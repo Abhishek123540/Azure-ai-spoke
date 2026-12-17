@@ -42,9 +42,8 @@ def test_native_postgresql_seed_contract():
         "postgreSqlAllowedIpRanges": [],
         "existingPrivateDnsZonePostgreSqlResourceId": "",
     }
-    for path in (ROOT / "main.parameters.json", ROOT / "infra/bicep/main.parameters.json"):
-        parameters = json.loads(path.read_text())["parameters"]
-        assert {key: parameters[key]["value"] for key in aliases} == aliases
+    parameters = json.loads((ROOT / "main.parameters.json").read_text())["parameters"]
+    assert {key: parameters[key]["value"] for key in aliases} == aliases
 
 
 def test_pinned_avm_has_explicit_safe_wiring():

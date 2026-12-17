@@ -121,9 +121,8 @@ def test_existing_settings_and_defaults_are_unchanged():
     assert "param additionalAcrTaskBuildFqdns array = []" in main
     assert "var _deployAcrTaskAgentPool = deployContainerRegistry && _networkIsolation && deployAcrTaskAgentPool" in main
     assert "additionalAcrTaskBuildFqdns: additionalAcrTaskBuildFqdns" in main
-    for path in ("main.parameters.json", "infra/bicep/main.parameters.json"):
-        parameters = json.loads((ROOT / path).read_text(encoding="utf-8"))["parameters"]
-        assert parameters["additionalAcrTaskBuildFqdns"]["value"] == []
+    parameters = json.loads((ROOT / "main.parameters.json").read_text(encoding="utf-8"))["parameters"]
+    assert parameters["additionalAcrTaskBuildFqdns"]["value"] == []
 
 
 def test_offline_compilation_preserves_rule_scope_and_gates():

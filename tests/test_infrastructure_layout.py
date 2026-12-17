@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
     "relative",
     [
         "infra/bicep/main.bicep",
-        "infra/bicep/main.parameters.json",
+        "infra/bicep/main.bicepparam",
         "infra/shared/abbreviations.json",
         "infra/shared/roles.json",
         "infra/terraform/main.tf",

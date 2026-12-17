@@ -85,8 +85,8 @@ try {
     }
     Contains $t.outputs.VNET_RESOURCE_ID.value @('_acaVnetIntegration', 'existingVnetResourceId', 'virtualNetwork') 'Adapter can locate the effective Basic/isolated VNet.'
     Assert ($nat.outputs.publicIpAddress.value -ceq "[reference('publicIp').ipAddress]") 'Actual egress IP remains available inside foundation.'
-    # Check both tracked seeds, including explicit typed ranges with no env alias.
-    foreach ($file in @((Join-Path $PSScriptRoot '../../../main.parameters.json'), (Join-Path $PSScriptRoot '../../bicep/main.parameters.json'))) {
+    # Check the root seed, including explicit typed ranges with no env alias.
+    foreach ($file in @((Join-Path $PSScriptRoot '../../../main.parameters.json'))) {
         $seed = (Get-Content $file -Raw | ConvertFrom-Json -Depth 100).parameters
         Assert ($seed.deployPostgreSql.value -ceq '${DEPLOY_POSTGRESQL=false}') 'Default-off seed mapping.'
         Assert ($seed.postgreSqlAllowedIpRanges.value -is [array] -and $seed.postgreSqlAllowedIpRanges.value.Count -eq 0) 'Typed operator ranges.'

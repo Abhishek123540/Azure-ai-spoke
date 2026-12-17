@@ -57,12 +57,11 @@ class NativeKnowledgeConnectionTests(unittest.TestCase):
     def test_caller_consumer_role_is_project_scoped_and_uses_shared_catalog(self):
         roles = json.loads((ROOT / "infra/shared/roles.json").read_text())
         self.assertEqual("eed3b665-ab3a-47b6-8f48-c9382fb1dad6", roles["FoundryAgentConsumer"]["guid"])
-        for seed in ("main.parameters.json", "infra/bicep/main.parameters.json"):
-            parameters = json.loads((ROOT / seed).read_text())["parameters"]
-            apps = parameters["containerAppsList"]["value"]
-            frontend = next(app for app in apps if app["canonical_name"] == "FRONTEND_APP")
-            self.assertIn("FoundryAgentConsumer", frontend["roles"])
-            self.assertNotIn("AzureAIUser", frontend["roles"])
+        parameters = json.loads((ROOT / "main.parameters.json").read_text())["parameters"]
+        apps = parameters["containerAppsList"]["value"]
+        frontend = next(app for app in apps if app["canonical_name"] == "FRONTEND_APP")
+        self.assertIn("FoundryAgentConsumer", frontend["roles"])
+        self.assertNotIn("AzureAIUser", frontend["roles"])
         terraform = (ROOT / "infra/terraform/main.identity.tf").read_text()
         self.assertIn('FoundryAgentConsumer        = ["agent_project"]', terraform)
         self.assertIn("id = local.foundry_context.project_id", terraform)

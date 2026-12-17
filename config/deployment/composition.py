@@ -16,6 +16,7 @@ from config.deployment.app_settings import merge_app_configuration_settings, sub
 from config.deployment.existing_images import apply_existing_images, discover_existing_images
 from config.deployment.resource_groups import resource_group_for
 from config.deployment import mcp_config
+from config.deployment.bicepparam import declared_parameters, render_bicepparam
 from config.deployment.firewall import resolve_firewall_inputs
 from config.deployment.postgresql import resolve_inputs as resolve_postgresql_inputs
 from config.deployment.capability_hosts import resolve_inputs as resolve_capability_host_inputs
@@ -561,13 +562,21 @@ def compose_file(
     input_path: Path, output_path: Path, environment: Mapping[str, str], *,
     expected_hosted_source_commit: str | None = None,
     existing_images: Mapping[str, str] | None = None,
+    bicepparam_output: Path | None = None,
+    bicep_file: Path | None = None,
 ) -> OrchestrationHost:
     source = json.loads(input_path.read_text(encoding="utf-8-sig"))
     composed = compose_parameters(source, environment, expected_hosted_source_commit=expected_hosted_source_commit)
     if existing_images:
         for service in apply_existing_images(composed["parameters"]["containerAppsList"]["value"], existing_images):
             print(f"Preserving deployed image for {service}.", file=sys.stderr)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(composed, indent=2) + "\n", encoding="utf-8")
+    if bicepparam_output is not None and bicep_file is not None:
+        bicepparam_output.parent.mkdir(parents=True, exist_ok=True)
+        bicepparam_output.write_text(
+            render_bicepparam(composed["parameters"], declared_parameters(bicep_file)), encoding="utf-8"
+        )
     return resolve_mode(environment)
 
 
@@ -577,7 +586,11 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--hosted-source-commit", default=None)
     parser.add_argument("--no-preserve-images", action="store_true", help="Do not keep currently deployed Container Apps images (#708).")
+    parser.add_argument("--bicepparam-output", type=Path, default=None, help="Also write main.bicepparam for azd's Bicep provider.")
+    parser.add_argument("--bicep-file", type=Path, default=None, help="Bicep entry point whose declared parameters the .bicepparam keeps.")
     args = parser.parse_args()
+    if (args.bicepparam_output is None) != (args.bicep_file is None):
+        parser.error("--bicepparam-output and --bicep-file must be provided together.")
     resolve_mode(os.environ)  # Reject obsolete controls before any Azure lookup.
     images = {}
     if not args.no_preserve_images and not is_truthy(os.environ.get("RESET_CONTAINER_APP_IMAGES")):
@@ -587,7 +600,8 @@ def main() -> int:
             os.environ.get("AZURE_SUBSCRIPTION_ID") or None, os.environ.get("AZURE_ENV_NAME") or None,
         )
     print(compose_file(args.input, args.output, os.environ,
-                       expected_hosted_source_commit=args.hosted_source_commit, existing_images=images).value)
+                       expected_hosted_source_commit=args.hosted_source_commit, existing_images=images,
+                       bicepparam_output=args.bicepparam_output, bicep_file=args.bicep_file).value)
     return 0
 
 

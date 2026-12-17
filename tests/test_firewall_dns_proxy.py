@@ -128,9 +128,8 @@ def test_parameter_defaults_and_azd_surface(template, firewall_template):
             "networkIsolation": True, "deployAzureFirewall": True,
         }
         assert evaluate(policy["properties"], module_parameters, firewall["template"]["variables"])["dnsSettings"] == {"enableProxy": proxy}
-    for path in ("main.parameters.json", "infra/bicep/main.parameters.json"):
-        parameters = json.loads((ROOT / path).read_text(encoding="utf-8"))
-        assert parameters["parameters"][SETTING]["value"] == ENV_VALUE
+    parameters = json.loads((ROOT / "main.parameters.json").read_text(encoding="utf-8"))
+    assert parameters["parameters"][SETTING]["value"] == ENV_VALUE
 
 
 @pytest.mark.parametrize("sku", ["Basic", "Standard"])

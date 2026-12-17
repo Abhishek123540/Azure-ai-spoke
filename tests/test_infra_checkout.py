@@ -77,10 +77,10 @@ def _git(repository: Path, *args: str) -> str:
 
 
 def test_infra_parameters_seed_is_tracked_and_marked_skip_worktree() -> None:
-    # infra/bicep/main.parameters.json is a tracked seed so a fresh clone can run
+    # infra/bicep/main.bicepparam is a tracked seed so a fresh clone can run
     # `azd up`; preProvision regenerates it and marks it skip-worktree so the
-    # composed file never dirties the tree.
-    relative_path = "infra/bicep/main.parameters.json"
+    # generated file never dirties the tree.
+    relative_path = "infra/bicep/main.bicepparam"
     assert _git(REPO_ROOT, "ls-files", "--", relative_path) == relative_path
     for name in ("preProvision.ps1", "preProvision.sh"):
         content = (REPO_ROOT / "scripts" / name).read_text(encoding="utf-8-sig")
