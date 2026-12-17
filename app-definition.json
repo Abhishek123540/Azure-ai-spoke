@@ -1,0 +1,66 @@
+{
+  "$schema": "./contracts/app-definition-v1.schema.json",
+  "schemaVersion": 1,
+  "id": "agent-lz-default",
+  "displayName": "Agent Landing Zone default application with optional ingestion and MCP",
+  "components": [
+    {
+      "name": "mcp",
+      "kind": "containerapp",
+      "path": "mcp",
+      "source": { "commit": "2219436035d1eedb02c730dc7fdb1b1eaeed613e" },
+      "profiles": [],
+      "egress": [
+        {
+          "fqdn": "login.microsoftonline.com",
+          "protocol": "https",
+          "port": 443,
+          "purpose": "Validate Entra access tokens using tenant signing keys."
+        }
+      ],
+      "ingress": "external"
+    },
+    {
+      "name": "ui",
+      "kind": "containerapp",
+      "path": "ui",
+      "source": { "commit": "10377daf777e8e74abb1cd8694c55d9bee628524" },
+      "profiles": ["blob-delegator", "retrieval-reader"],
+      "egress": [],
+      "ingress": "external"
+    },
+    {
+      "name": "orchestrator",
+      "kind": "containerapp",
+      "path": "orchestrator",
+      "source": { "commit": "fee2993e67af1dd390c5f19e062e77362f39d7c4" },
+      "profiles": ["model-user", "retrieval-reader"],
+      "egress": [
+        {
+          "fqdn": "openaipublic.blob.core.windows.net",
+          "protocol": "https",
+          "port": 443,
+          "purpose": "Download tiktoken encoding assets when the runtime cache is empty."
+        }
+      ],
+      "ingress": "external"
+    },
+    {
+      "name": "ingestion",
+      "kind": "containerapp",
+      "path": "ingestion",
+      "source": { "commit": "0625c895d571ee4cdd8aece12cb016da60c4cacb" },
+      "profiles": ["model-user", "conversation-store", "ingestion-writer"],
+      "egress": [
+        {
+          "fqdn": "openaipublic.blob.core.windows.net",
+          "protocol": "https",
+          "port": 443,
+          "purpose": "Download tiktoken encoding assets for chunking and token estimation when the runtime cache is empty."
+        }
+      ],
+      "ingress": "external",
+      "resources": { "cpu": 1.0, "memory": "3.0Gi" }
+    }
+  ]
+}
