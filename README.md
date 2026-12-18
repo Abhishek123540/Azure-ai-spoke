@@ -21,7 +21,7 @@ Secure, enterprise-ready landing zone for deploying AI agent applications on Mic
 
 ## About this repository
 
-This repository is the **spoke** side of a hub-and-spoke setup. It provisions the agent landing zone (Microsoft Foundry, networking, and supporting services) that business workloads run on. Agent traffic can be routed through the companion **governance hub** repository, which provides the centrally managed AI gateway, policy enforcement, and usage telemetry.
+This repository is the **spoke** side of a hub-and-spoke setup. It provisions the agent landing zone (Microsoft Foundry, networking, and supporting services) that business workloads run on. Agent traffic can be routed through the companion **[governance hub](https://github.com/Abhishek123540/Azure-ai-hub)** repository, which provides the centrally managed AI gateway, policy enforcement, and usage telemetry.
 
 | Path | What it contains |
 |---|---|
@@ -47,6 +47,14 @@ full-resolution PNG. For Platform Hub and AI Gateway combinations, see the
 [![Standalone Agent Landing Zone architecture](media/AI-Landing-Zone-without-platform.png?v=67f29bca8122)](media/AI-Landing-Zone-without-platform.png?v=67f29bca8122)
 
 ## Deploy
+
+### Bicep (`azd provision` with `main.bicepparam`)
+
+1. Edit [infra/bicep/main.bicepparam](infra/bicep/main.bicepparam) to configure `deploymentLocation`, `networkIsolation`, `additionalAppConfigurationSettings`, `modelDeploymentList`, and optional service flags.
+2. Run `azd provision` from the repository root. The `preProvision` hooks compile `main.bicepparam`, synchronize required `azd` environment settings, and generate [infra/bicep/azd.bicepparam](infra/bicep/azd.bicepparam) targeting [infra/bicep/main.bicep](infra/bicep/main.bicep) (see [ADR-0046](docs/adr/ADR-0046-bicep-native-parameter-source.md) and [infra/README.md](infra/README.md)).
+
+> [!TIP]
+> The original upstream parameter baseline is preserved on the [`feature/default`](https://github.com/Abhishek123540/Azure-ai-spoke/tree/feature/default) branch. Terraform deployments continue to use [main.parameters.json](main.parameters.json).
 
 - [Full stack](https://azure.github.io/AI-Landing-Zones/agent-landing-zone/deploy-full-stack/) — Deploy the infrastructure and default agent application.
 - [Infrastructure only](https://azure.github.io/AI-Landing-Zones/agent-landing-zone/deploy-infra-only/) — Provision the foundation without deploying application images.
