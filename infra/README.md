@@ -12,8 +12,26 @@ infra/
   LICENSE      License for the incorporated foundation
 ```
 
-Run `azd` commands from the [repository root](../README.md). Configure your
-deployment in [`main.parameters.json`](../main.parameters.json).
+Run `azd` commands from the [repository root](../README.md). For Bicep, edit
+[`bicep/main.bicepparam`](bicep/main.bicepparam) and run `azd provision`.
+Select the azd environment and subscription when prompted. The pre-provision
+hooks compile the declaration, synchronize lifecycle settings, and generate
+`bicep/azd.bicepparam` and the local preflight parameter snapshot. Edit the
+source declaration to change model deployments, networking, names, and feature
+selections. Application host and mode are configured in
+`additionalAppConfigurationSettings`. Native application composition resolves
+the corresponding hosted prerequisites, durable backend, component lists,
+and retained images. Hosted mode requires the delegated
+`HOSTED_AGENT_RESOURCE_SCOPE`.
+
+For an existing environment, transfer its deployment choices to
+`main.bicepparam` before reprovisioning because declared values take precedence
+over stored azd settings. The generated azd parameter file is local to the checkout. Provision one
+environment at a time and run provisioning after editing the declaration.
+An azd preview that skips pre-provision hooks uses the most recently composed
+inputs. For native Azure CLI deployments, use the editable parameter file
+directly. Terraform deployments continue to use
+[`main.parameters.json`](../main.parameters.json).
 [`manifest.json`](../manifest.json) lists the component versions and the
 upstream foundation version used by this repository.
 

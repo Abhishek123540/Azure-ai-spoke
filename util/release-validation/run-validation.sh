@@ -473,6 +473,50 @@ set_env HUB_INTEGRATION_HUB_VNET_RESOURCE_ID "$HUB_VNET_ID"
 # first postprovision run defers data-plane configuration (documented flow).
 set_env RUN_FROM_JUMPBOX false
 
+# Releases using the native Bicep declaration take topology from that file.
+# Apply the same scenario to the disposable checkout before azd composes it.
+if [ "$PROVIDER" = "bicep" ] && grep -qE '^  module: azd[[:space:]]*$' azure.yaml; then
+  run user "configure-bicep-scenario" python -c '
+import json
+from pathlib import Path
+import re
+import subprocess
+
+from config.deployment.bicepparam import _quote
+
+environment = json.loads(subprocess.check_output(
+    ["azd", "env", "get-values", "--output", "json"], text=True
+))
+path = Path("infra/bicep/main.bicepparam")
+text = path.read_text(encoding="utf-8")
+inputs = {
+    "deploymentLocation": ("var", "AZURE_LOCATION"),
+    "networkIsolation": ("param", "NETWORK_ISOLATION"),
+    "deployJumpbox": ("param", "DEPLOY_JUMPBOX"),
+    "deployBastion": ("param", "DEPLOY_BASTION"),
+    "deployAcrTaskAgentPool": ("param", "DEPLOY_ACR_TASK_AGENT_POOL"),
+    "hubIntegrationHubVnetResourceId": ("param", "HUB_INTEGRATION_HUB_VNET_RESOURCE_ID"),
+}
+for name, (kind, key) in inputs.items():
+    value = environment[key]
+    expression = value if value in ("true", "false") else _quote(value)
+    text, count = re.subn(
+        rf"(?m)^{kind} {name} = [^\n]+$",
+        lambda _: f"{kind} {name} = {expression}", text,
+    )
+    if count != 1:
+        raise ValueError(f"Expected exactly one Bicep scenario declaration for {name}")
+for key in ("ORCHESTRATION_HOST", "APPLICATION_MODE", "DEPLOY_INGESTION_CONTAINER_APP"):
+    text, count = re.subn(
+        rf"(?m)^(\s*\{{ name: {re.escape(_quote(key))}, value: )[^,]+(, label: [^\n]+)$",
+        lambda match: match[1] + _quote(environment[key]) + match[2], text,
+    )
+    if count != 1:
+        raise ValueError(f"Expected exactly one Bicep scenario setting for {key}")
+path.write_text(text, encoding="utf-8")
+' || fail
+fi
+
 log "Provision the foundation"
 PROVISIONED=true
 PROVISION_LOG_START="$(wc -c < "$RAW_LOG")"

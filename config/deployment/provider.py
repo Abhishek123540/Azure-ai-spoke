@@ -48,7 +48,15 @@ def resolve_provider(project_root: Path) -> ProviderSelection:
     directory = (root / path).resolve()
     if not directory.is_relative_to(root):
         raise ValueError("azure.yaml infra.path must stay inside the project root.")
-    entrypoint = directory / f"{module}.{ 'bicep' if provider == 'bicep' else 'tf'}"
+    if provider == "bicep" and module == "azd":
+        # The generated azd.bicepparam references the editable main template.
+        for name in ("main.bicepparam", "azd.bicepparam"):
+            candidate = directory / name
+            if not candidate.is_file() or not candidate.resolve().is_relative_to(root):
+                raise ValueError(f"The configured Bicep parameter file {name} is missing.")
+        entrypoint = directory / "main.bicep"
+    else:
+        entrypoint = directory / f"{module}.{ 'bicep' if provider == 'bicep' else 'tf'}"
     if not entrypoint.is_file() or not entrypoint.resolve().is_relative_to(root):
         raise ValueError("The configured infrastructure entrypoint is missing or outside the project root.")
     return {

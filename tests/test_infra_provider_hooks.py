@@ -336,6 +336,8 @@ failure = os.environ["HOOK_FAILURE"]
 provider = os.environ.get("HOOK_PROVIDER", "terraform")
 provider_path = os.environ.get("HOOK_PROVIDER_PATH", "infra/foundation")
 provider_module = os.environ.get("HOOK_PROVIDER_MODULE", "foundation")
+native = provider == "bicep" and provider_module == "azd"
+source = root / provider_path / "main.bicepparam" if native else root / "main.parameters.json"
 diagnostic = (root / "infra/shared/main.parameters.json" if provider == "terraform"
               else root / ".azure/main.parameters.json")
 
@@ -382,6 +384,15 @@ if module == "config.deployment.provider":
     print(json.dumps({
         "provider": provider, "path": provider_path, "module": provider_module,
     }))
+elif module == "config.deployment.bicepparam":
+    assert native
+    record("native-source")
+    assert Path(argument("--input")) == source and "--sync-environment" in args
+    assert source.is_file() and not (root / "main.parameters.json").exists()
+    if failure == "native-source":
+        sys.exit(18)
+    values["NETWORK_ISOLATION"] = "false"
+    save(values)
 elif module == "config.appdefinition":
     record("appdefinition")
     assert Path(argument("--validate")).is_file()
@@ -410,7 +421,7 @@ elif module == "config.deployment.topology":
     print("APPLICATION_MODE=conversational")
 elif module == "config.deployment.firewall":
     record("firewall")
-    assert Path(argument("--input")) == root / "main.parameters.json"
+    assert Path(argument("--input")) == source
     if failure == "firewall":
         sys.exit(19)
     print("AZURE_FIREWALL_SKU=Basic")
@@ -464,7 +475,7 @@ elif module == "config.deployment.composition":
     assert provider == "bicep"
     assert values["AZURE_PRIVATE_ENDPOINT_NAMES"] == private_endpoint_names_json
     assert os.environ["AZURE_PRIVATE_ENDPOINT_NAMES"] == private_endpoint_names_json
-    assert Path(argument("--input")) == root / "main.parameters.json"
+    assert Path(argument("--input")) == source
     assert Path(argument("--output")) == diagnostic
     if provider == "bicep":
         assert Path(argument("--bicepparam-output")) == root / provider_path / (provider_module + ".bicepparam")
@@ -476,6 +487,11 @@ elif module == "config.deployment.composition":
             "location": {"value": "eastus2"},
             "additionalAiFoundryProjects": {"value": [{"name": "sales"}] if failure == "project-bypass" else []},
         }}), encoding="utf-8")
+    if native:
+        assert not (root / "main.parameters.json").exists()
+        assert os.environ["NETWORK_ISOLATION"] == "false"
+        Path(argument("--bicepparam-output")).write_text(
+            "using './main.bicep'\nparam location = 'eastus2'\n", encoding="utf-8")
 elif module == "config.deployment.foundry_projects":
     record("foundry-project-guard")
     assert Path(argument("--input")) == diagnostic and argument("--provider") == provider
@@ -522,6 +538,9 @@ else:
     ("bicep", path, module, failure)
     for path, module in (("infra/bicep", "main"), ("custom foundation", "platform"))
     for failure in ("none", "firewall", "inputs", "postgresql", "capability-hosts", "egress", "project-bypass", "single-bypass")
+] + [
+    ("bicep", "infra/bicep", "azd", failure)
+    for failure in ("none", "native-source", "inputs", "project-bypass")
 ])
 def test_complete_hook_prepares_selected_inputs_and_short_circuits(
     tmp_path, shell, provider, provider_path, provider_module, failure,
@@ -529,19 +548,25 @@ def test_complete_hook_prepares_selected_inputs_and_short_circuits(
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     (scripts / "infra").mkdir()
+    native = provider == "bicep" and provider_module == "azd"
     if provider == "bicep":
-        entrypoint = tmp_path / provider_path / (provider_module + ".bicep")
+        entrypoint = tmp_path / provider_path / ("main.bicep" if native else provider_module + ".bicep")
         entrypoint.parent.mkdir(parents=True)
         entrypoint.touch()
         if provider_path == "infra/bicep":
             seed = entrypoint.with_name("main.bicepparam")
             seed.write_text("using './main.bicep'\n", encoding="utf-8")
+            if native:
+                native_seed = entrypoint.with_name("azd.bicepparam")
+                native_seed.write_text("using './main.bicep'\n", encoding="utf-8")
             subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
             subprocess.run(
-                ["git", "-C", str(tmp_path), "add", "infra/bicep/main.bicepparam"],
+                ["git", "-C", str(tmp_path), "add", "infra/bicep/*.bicepparam"],
                 check=True,
             )
     for name in ("manifest.json", "azure.yaml", "app-definition.json", "main.parameters.json"):
+        if native and name == "main.parameters.json":
+            continue
         shutil.copyfile(ROOT / name, tmp_path / name)
     extension = "ps1" if shell == "pwsh" else "sh"
     hook = scripts / f"preProvision.{extension}"
@@ -630,6 +655,8 @@ def test_complete_hook_prepares_selected_inputs_and_short_circuits(
                 expected.append("egress")
             if failure == "none":
                 expected += ["regional-preflight", "foundation-preflight"]
+    if native:
+        expected = ["native-source"] if failure == "native-source" else ["native-source", *expected]
     assert (tmp_path / "trace").read_text(encoding="utf-8-sig").splitlines() == expected, output
     assert (result.returncode == 0) == (failure in ("none", "single-bypass")), output
     if failure == "inputs":
@@ -644,8 +671,16 @@ def test_complete_hook_prepares_selected_inputs_and_short_circuits(
         if provider_path == "infra/bicep":
             indexed = subprocess.run(
                 ["git", "-C", str(tmp_path), "ls-files", "-v", "--",
-                 "infra/bicep/main.bicepparam"],
+                 f"infra/bicep/{provider_module}.bicepparam"],
                 check=True, capture_output=True, text=True,
             )
             assert indexed.stdout.startswith("S "), indexed.stdout
+            if native:
+                assert seed.read_text(encoding="utf-8") == "using './main.bicep'\n"
+                editable = subprocess.run(
+                    ["git", "-C", str(tmp_path), "ls-files", "-v", "--", "infra/bicep/main.bicepparam"],
+                    check=True, capture_output=True, text=True,
+                )
+                assert editable.stdout.startswith("H "), editable.stdout
+                assert not (tmp_path / "main.parameters.json").exists()
     assert not (tmp_path / "infra/main.parameters.json").exists()

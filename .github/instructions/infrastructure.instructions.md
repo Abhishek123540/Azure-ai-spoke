@@ -13,7 +13,8 @@ applyTo: "infra/**,scripts/infra/**"
   role catalogs instead of duplicating identifiers.
 - Preserve Terraform's committed provider lock, explicit module pins and backend
   bindings. Do not use Bicep deployments as Terraform implementations.
-- Root `manifest.json` and `main.parameters.json` are authoritative. Never commit
+- Root `manifest.json`, Bicep `infra/bicep/main.bicepparam` and Terraform
+  `main.parameters.json` are authoritative for their respective purposes. Never commit
   generated environment-specific inputs, diagnostics, state, plans or credentials.
 - Keep the Bicep tracked seed usable in a clean clone. Preserve the native azd
   provider/path/module selection and both PowerShell and shell hook behavior.

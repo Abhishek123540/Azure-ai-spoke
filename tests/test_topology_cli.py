@@ -99,4 +99,6 @@ def test_service_profile_keeps_structural_guards_without_a_source_allowlist():
             topology.resolve_environment_plan({**selection, "ALLOW_ANONYMOUS": "true"})
     for hook in ("preProvision.ps1", "preProvision.sh"):
         source = (ROOT / "scripts" / hook).read_text()
-        assert source.index("config.deployment.topology") < source.index("config.deployment.provider")
+        assert source.index("config.deployment.provider") < source.index("config.deployment.bicepparam")
+        assert source.index("config.deployment.bicepparam") < source.index("config.deployment.topology")
+        assert source.index("config.deployment.topology") < source.index("config.appdefinition")

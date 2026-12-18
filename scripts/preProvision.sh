@@ -76,12 +76,6 @@ eval "$AZD_ENVIRONMENT_EXPORTS"
 import_azd_environment
 # END azd environment import
 
-# Reject obsolete inputs before any Azure change using the same shared resolver.
-(cd "$PROJECT_ROOT" && "$PYTHON_CMD" -m config.deployment.topology --describe) >/dev/null || {
-    echo "Native application selection failed; provisioning has not started." >&2
-    exit 1
-}
-
 # BEGIN infrastructure provider validation
 PROVIDER_OUTPUT="$(cd "$PROJECT_ROOT" && "$PYTHON_CMD" -m config.deployment.provider --repo-root "$PROJECT_ROOT")"
 PROVIDER_EXIT=$?
@@ -102,27 +96,52 @@ if [ $? -ne 0 ]; then
 fi
 # END infrastructure provider validation
 
-# Bicep composition follows azd's selected path/module. The composed parameters stay in
-# .azure/ (git-ignored); the tracked-path main.bicepparam is what azd's Bicep provider reads.
+# Bicep composition follows azd's selected path/module. The diagnostic parameters stay in .azure.
 # Terraform's separate parameter envelope is only diagnostic input for the shared preflights.
 PROVIDER_PATHS="$(printf '%s' "$PROVIDER_OUTPUT" | "$PYTHON_CMD" -c '
 import json, sys
 from pathlib import Path
 provider = json.load(sys.stdin)
-root = Path(sys.argv[1])
+root = Path(sys.argv[1]).resolve()
 if provider["provider"] == "bicep":
-    bicep_dir = root / provider["path"]
+    bicep_dir = (root / provider["path"]).resolve()
+    bicep_dest = (bicep_dir / (provider["module"] + ".bicepparam")).resolve()
+    source_path = (bicep_dir / "main.bicepparam" if provider["module"] == "azd" else root / "main.parameters.json").resolve()
     print((root / ".azure/main.parameters.json").resolve())
-    print((bicep_dir / (provider["module"] + ".bicep")).resolve())
-    print((bicep_dir / (provider["module"] + ".bicepparam")).resolve())
+    print((bicep_dir / ("main.bicep" if provider["module"] == "azd" else provider["module"] + ".bicep")).resolve())
+    print(bicep_dest)
+    print(source_path)
+    print(bicep_dest.relative_to(root).as_posix())
+    print(source_path.relative_to(root).as_posix())
 else:
     print(root / "infra/shared/main.parameters.json")
+    print("")
+    print("")
+    print(root / "main.parameters.json")
     print("")
     print("")
 ' "$PROJECT_ROOT")" || exit 1
 PARAMETER_DESTINATION="$(printf '%s\n' "$PROVIDER_PATHS" | sed -n '1p')"
 MAIN_BICEP="$(printf '%s\n' "$PROVIDER_PATHS" | sed -n '2p')"
 BICEP_PARAMETER_DESTINATION="$(printf '%s\n' "$PROVIDER_PATHS" | sed -n '3p')"
+PARAMETER_SOURCE="$(printf '%s\n' "$PROVIDER_PATHS" | sed -n '4p')"
+BICEP_PARAMETER_RELATIVE="$(printf '%s\n' "$PROVIDER_PATHS" | sed -n '5p')"
+PARAMETER_SOURCE_RELATIVE="$(printf '%s\n' "$PROVIDER_PATHS" | sed -n '6p')"
+
+if [ "$INFRA_PROVIDER" = "bicep" ] && [ "${PARAMETER_SOURCE##*.}" = "bicepparam" ]; then
+    echo "${CYAN}Loading deployment configuration from main.bicepparam...${NC}"
+    (cd "$PROJECT_ROOT" && "$PYTHON_CMD" -m config.deployment.bicepparam --input "$PARAMETER_SOURCE" --sync-environment) || {
+        echo "Bicep parameter preparation failed; provisioning has not started." >&2
+        exit 1
+    }
+    import_azd_environment || exit 1
+fi
+
+# Reject obsolete inputs before any Azure change using the same shared resolver.
+(cd "$PROJECT_ROOT" && "$PYTHON_CMD" -m config.deployment.topology --describe) >/dev/null || {
+    echo "Native application selection failed; provisioning has not started." >&2
+    exit 1
+}
 
 ###############################################################################
 # Application definition: validate and bind before any Azure change.
@@ -181,6 +200,9 @@ if [ $RESOURCE_GROUP_EXIT -ne 0 ]; then
     echo "${YELLOW}Error: Resource-group destination preparation failed. Review the reported configuration or access error; no automatic cleanup is performed.${NC}"
     exit $RESOURCE_GROUP_EXIT
 fi
+if [ "$INFRA_PROVIDER" = "bicep" ] && [ "${PARAMETER_SOURCE##*.}" = "bicepparam" ]; then
+    import_azd_environment || exit 1
+fi
 RESOURCE_GROUP_EXPORTS="$(printf '%s' "$RESOURCE_GROUP_OUTPUT" | "$PYTHON_CMD" -c '
 import json, shlex, sys
 groups = json.load(sys.stdin)
@@ -222,7 +244,7 @@ if [ $TOPOLOGY_EXIT -ne 0 ]; then
     echo "${YELLOW}Error: Native application selection failed.${NC}"
     exit $TOPOLOGY_EXIT
 fi
-FIREWALL_OUTPUT="$(cd "$PROJECT_ROOT" && "$PYTHON_CMD" -m config.deployment.firewall --input "$PROJECT_ROOT/main.parameters.json")"
+FIREWALL_OUTPUT="$(cd "$PROJECT_ROOT" && "$PYTHON_CMD" -m config.deployment.firewall --input "$PARAMETER_SOURCE")"
 FIREWALL_EXIT=$?
 if [ $FIREWALL_EXIT -ne 0 ]; then
     echo "${YELLOW}Error: Firewall input resolution failed; provisioning has not started.${NC}" >&2
@@ -303,7 +325,7 @@ print((Path(sys.argv[1]) / provider["path"] / (provider["module"] + ".tfvars.jso
     printf '%s' "$AZD_ENVIRONMENT_JSON" | (
         cd "$PROJECT_ROOT" &&
         "$PYTHON_CMD" -m config.deployment.terraform_inputs \
-            --input "$PROJECT_ROOT/main.parameters.json" \
+            --input "$PARAMETER_SOURCE" \
             --environment - \
             --app-definition "$APP_DEFINITION_PATH" \
             --output "$TERRAFORM_PARAMETER_DESTINATION" \
@@ -315,7 +337,7 @@ else
     (
         cd "$PROJECT_ROOT" &&
         "$PYTHON_CMD" -m config.deployment.composition \
-            --input "$PROJECT_ROOT/main.parameters.json" \
+            --input "$PARAMETER_SOURCE" \
             --output "$PARAMETER_DESTINATION" \
             --hosted-source-commit "$HOSTED_SOURCE_COMMIT" \
             --bicepparam-output "$BICEP_PARAMETER_DESTINATION" \
@@ -359,14 +381,18 @@ if [ "$INFRA_PROVIDER" = "terraform" ]; then import_azd_environment; fi
 }
 # END component runtime egress
 
-# The generated infra/bicep/main.bicepparam is environment-specific; hide local
-# regeneration from git status so the committed seed stays untouched.
+# The generated deployment parameter file is environment-specific.
 if [ "$INFRA_PROVIDER" = "bicep" ] &&
     command -v git >/dev/null 2>&1 &&
-    [ "$(git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ] &&
-    git -C "$PROJECT_ROOT" ls-files --error-unmatch infra/bicep/main.bicepparam >/dev/null 2>&1; then
-    git -C "$PROJECT_ROOT" update-index --skip-worktree infra/bicep/main.bicepparam >/dev/null 2>&1 ||
-        echo "${YELLOW}Note: could not mark infra/bicep/main.bicepparam as skip-worktree; it may appear as modified in git status.${NC}"
+    [ "$(git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
+    if [ "${PARAMETER_SOURCE##*.}" = "bicepparam" ] &&
+        git -C "$PROJECT_ROOT" ls-files --error-unmatch "$PARAMETER_SOURCE_RELATIVE" >/dev/null 2>&1; then
+        git -C "$PROJECT_ROOT" update-index --no-skip-worktree "$PARAMETER_SOURCE_RELATIVE" >/dev/null 2>&1 || true
+    fi
+    if git -C "$PROJECT_ROOT" ls-files --error-unmatch "$BICEP_PARAMETER_RELATIVE" >/dev/null 2>&1; then
+        git -C "$PROJECT_ROOT" update-index --skip-worktree "$BICEP_PARAMETER_RELATIVE" >/dev/null 2>&1 ||
+            echo "${YELLOW}Note: could not mark $BICEP_PARAMETER_RELATIVE as skip-worktree.${NC}"
+    fi
 fi
 
 ###############################################################################

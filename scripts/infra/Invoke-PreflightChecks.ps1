@@ -262,7 +262,7 @@ function Get-EffectiveParameters {
         if ($expanded -is [string] -and $unresolvedRegex.IsMatch($expanded)) {
             Add-Finding -Severity WARN -Code 'PARAM_UNRESOLVED' `
                 -Message "Parameter '$name' still has unresolved environment tokens after substitution: '$expanded'." `
-                -Hint "Set the missing env vars via 'azd env set <NAME> <VALUE>', or supply a default in main.parameters.json."
+                -Hint "Set the required value in the selected provider's parameter declaration or azd environment."
         }
         $effective[$name] = $expanded
     }

@@ -233,8 +233,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         root = find_repo_root()
         environment = selected_environment(root, args.environment) if args.environment else os.environ
-        source = json.loads((root / "main.parameters.json").read_text(encoding="utf-8-sig"))
-        plan = declaration_plan(root, environment, source)
+        from config.deployment.bicepparam import parameter_source, read_parameters
+        path = parameter_source(root)
+        source = read_parameters(path, environment)
+        plan = declaration_plan(root, environment, source, native_inputs=path.suffix.lower() == ".bicepparam")
         if args.save:
             if not args.plan:
                 raise ValueError("--save is only valid with --plan.")

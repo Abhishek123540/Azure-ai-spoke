@@ -3,15 +3,16 @@
 // This infrastructure-as-code template follows best practices for modular,
 // reusable, and configuration-aware deployments. Key principles:
 //
-// - **AZD Integration**: This template is optimized for use with the Azure Developer CLI (`azd`).
-//   Use `azd provision` to deploy infrastructure and `azd deploy` to deploy your application.
-//   It supports automated, repeatable, and configuration-aware workflows. The `main.json` file
-//   can include placeholders (e.g., `${AZURE_LOCATION}`, `${AZURE_PRINCIPAL_ID}`) that are automatically
-//   injected by `azd` during execution, enabling seamless parameter resolution.
+// - **azd deployment**: Configure `main.bicepparam` and run `azd provision`.
+//   The pre-provisioning hooks compose the generated azd.bicepparam.
+// - **Direct Bicep deployment**: Configure `main.bicepparam` and deploy it with
+//   `az deployment group create --resource-group <resource-group> --parameters infra/bicep/main.bicepparam`
+//   from the repository root. Its `using` statement selects this template.
 //
-// - **Parameterization**: All configuration values are defined in `main.json`.
-//   You can create multiple parameter files to support different deployment configurations,
-//   such as variations in scale, resource combinations, or cost constraints.
+// - **Parameterization**: The native Bicep parameter file contains the deployment
+//   configuration, including resource flags, locations, names, network settings,
+//   model deployments and application definitions. This template derives resource
+//   names and effective flags from those inputs.
 //
 // - **Feature Flags**: Resource provisioning is modular and controlled via feature flags
 //   (e.g., `deployAppConfig`). This enables selective deployment of components based on project needs.
@@ -36,17 +37,10 @@ targetScope = 'resourceGroup'
 // PARAMETERS
 //////////////////////////////////////////////////////////////////////////
 
-// Important notes about parameters:
-// 1) Before running azd provision, set parameter values using main.parameters.json or 
-// the command line: azd env set ENV_VARIABLE_NAME value, for parameters configured to allow substitution.
-//
-// 2) You can identify these substitutable parameters in main.parameters.json by this format:
-// "parameterName": { "value": "${ENV_VARIABLE_NAME}" }.
-// This allows the convenience of setting values via the command line (e.g., azd env set ENV_VARIABLE_NAME true).
-//
-// 3) Substitutable parameters: if an environment variable isn’t set before running `azd provision`, its value will be empty.
-// To prevent this, each parameter that uses the substitution mechanism has a corresponding Bicep variable (`_parameterName`) with a default value.
-// When adding new substitutable parameters in this Bicep file or in `main.parameters.bicep`, follow the same pattern.
+// Edit main.bicepparam for deployment configuration. The resource group and subscription
+// are selected by the Azure CLI. Empty optional resource names and IDs use the
+// template's existing generated-name and resource-creation rules. Secure inputs
+// can be obtained from environment variables or Azure Key Vault references.
 
 // ---------------------------------------------------------------------
 // Imports
@@ -59,7 +53,7 @@ import { cafTrim, cafNameStem, foundryParentNames, validateCapabilityHostNames, 
 // General Parameters
 // ----------------------------------------------------------------------
 
-@description('Name of the Azure Developer CLI environment')
+@description('Deployment environment name used for resource naming and tags.')
 param environmentName string
 
 @description('Application destination in the workload subscription. Empty uses the Foundry/root resource group. Intended for new environments only.')
@@ -1080,7 +1074,7 @@ param vmName string = ''
 param vmUserName string = ''
 
 @secure()
-@description('Admin password for the test VM user')
+@description('Admin password for the test VM user. Required only when creating a jumpbox. Supply via a secure environment variable or Key Vault reference in the Bicep parameters file.')
 param vmAdminPassword string
 
 @description('Size of the test VM')

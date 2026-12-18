@@ -273,7 +273,10 @@ def build_settings(
             },
         )
 
-    mcp_settings = {mcp_config.DEPLOY_AGENT_APP_MCP: str(mcp_config.selected(environment)).lower()}
+    mcp_settings = {
+        mcp_config.DEPLOY_AGENT_APP_MCP: str(mcp_config.selected(environment)).lower(),
+        "MCP_TOOLSETS": json.dumps(mcp_config.toolsets(environment)),
+    }
     if mcp_config.selected(environment):
         name = f"ca-{resource_token}-mcp"
         server = _container_app(resource_group, name, required=True, subscription=subscription)
@@ -407,13 +410,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-hosted-endpoint", action="store_true")
     parser.add_argument(
         "--input", type=Path,
-        help="Declared parameter source used for provision; defaults to root main.parameters.json. Never generated tfvars/state.",
+        help="Declared parameter source used for provision; defaults to the selected provider's input.",
     )
     args = parser.parse_args(argv)
     try:
         root = find_repo_root()
         selected = selected_environment(root, _required(os.environ, "AZURE_ENV_NAME"))
-        intent = resolve_intent(args.input if args.input is not None else root / "main.parameters.json", selected)
+        from config.deployment.bicepparam import parameter_source
+        intent = resolve_intent(args.input if args.input is not None else parameter_source(root), selected)
         authority_environment = dict(selected)
         settings = build_settings(
             authority_environment,

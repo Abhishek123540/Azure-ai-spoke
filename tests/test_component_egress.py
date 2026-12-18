@@ -427,6 +427,7 @@ def test_subnet_discovery_validates_actual_prefixes_not_assumed_defaults():
 def test_cli_plan_is_offline_and_stale_plan_fails_before_azure(tmp_path, capsys):
     with patch.object(egress, "find_repo_root", return_value=ROOT), \
             patch.object(egress, "_plan_path", return_value=tmp_path / "plan.json"), \
+            patch("config.deployment.bicepparam.parameter_source", return_value=ROOT / "main.parameters.json"), \
             patch.dict(os.environ, ENV, clear=True), \
             patch.object(egress, "NetworkClient") as client:
         assert egress.main(["--plan", "--save"]) == 0

@@ -76,16 +76,16 @@ def _git(repository: Path, *args: str) -> str:
     return completed.stdout.strip()
 
 
-def test_infra_parameters_seed_is_tracked_and_marked_skip_worktree() -> None:
-    # infra/bicep/main.bicepparam is a tracked seed so a fresh clone can run
-    # `azd up`; preProvision regenerates it and marks it skip-worktree so the
-    # generated file never dirties the tree.
+def test_infra_parameters_source_is_tracked_and_generated_input_is_marked_skip_worktree() -> None:
+    # The editable declaration must stay visible to git. Only the native azd
+    # deployment input is regenerated and marked skip-worktree.
     relative_path = "infra/bicep/main.bicepparam"
     assert _git(REPO_ROOT, "ls-files", "--", relative_path) == relative_path
     for name in ("preProvision.ps1", "preProvision.sh"):
         content = (REPO_ROOT / "scripts" / name).read_text(encoding="utf-8-sig")
         assert "update-index --skip-worktree" in content, name
-        assert relative_path in content, name
+        assert "update-index --no-skip-worktree" in content, name
+        assert "main.bicepparam" in content, name
 
 
 def test_preprovision_hooks_do_not_write_tracked_infra_files() -> None:

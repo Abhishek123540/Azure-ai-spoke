@@ -835,7 +835,8 @@ def load_metadata(
         if bound is None:
             raise MetadataError("selection.binding: Restore the original resource-groups.json binding.")
         check_binding(selection, bound)
-        parameters = resolve_declared_parameters(input_path or root / "main.parameters.json", selected)
+        from config.deployment.bicepparam import parameter_source
+        parameters = resolve_declared_parameters(input_path or parameter_source(root, provider), selected)
         document = (
             read_bicep(selected, runner) if provider["provider"] == "bicep" else
             read_terraform(root, Path(provider["entrypoint"]).parent, selected, runner)

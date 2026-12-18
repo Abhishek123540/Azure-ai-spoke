@@ -10,11 +10,16 @@ import subprocess
 import sys
 from pathlib import Path
 
+from unittest.mock import patch
+
 import pytest
 
-from config.deployment.composition import DeploymentTopologyError, compose_parameters
+from config.deployment.composition import DeploymentTopologyError, compose_file, compose_parameters
 from config.deployment.app_settings import substitute_values
-from config.deployment.bicepparam import render_bicepparam
+from config.deployment.bicepparam import (
+    diagnostic_parameters, environment_values, parameter_source,
+    render_bicepparam, render_compiled_parameters, sync_environment,
+)
 from config.deployment.provider import resolve_provider
 from config.deployment.resolution import resolve_parameters
 from config.deployment.terraform_inputs import compose_inputs, render_template
@@ -241,6 +246,126 @@ def test_bicepparam_renders_typed_literals_and_escapes_strings():
     assert "param empty = null" in rendered
     assert "name: 'it\\'s'" in rendered
     assert "enabled: true" in rendered
+
+
+def test_native_parameter_source_does_not_require_root_json(tmp_path):
+    folder = tmp_path / "infra/bicep"
+    folder.mkdir(parents=True)
+    (tmp_path / "azure.yaml").write_text("infra: {provider: bicep, path: infra/bicep, module: azd}")
+    for name in ("main.bicep", "main.bicepparam", "azd.bicepparam"):
+        (folder / name).touch()
+    assert parameter_source(tmp_path) == folder / "main.bicepparam"
+    assert not (tmp_path / "main.parameters.json").exists()
+
+
+def test_compiled_bicep_inputs_control_lifecycle_and_keep_secrets_out_of_artifacts():
+    document = {"parameters": {
+        "environmentName": {"value": "fixture"},
+        "location": {"value": "westus3"},
+        "networkIsolation": {"value": True},
+        "deployPostgreSql": {"value": False},
+        "deployAzureFirewallSubnet": {"value": None},
+        "foundryIqPattern": {"value": "searchIndex"},
+        "foundryIqKnowledgeSourceKind": {"value": ""},
+        "additionalAppConfigurationSettings": {"value": [
+            {"name": "ORCHESTRATION_HOST", "value": "hosted", "label": "agent-lz"},
+            {"name": "APPLICATION_MODE", "value": "both", "label": "agent-lz"},
+        ]},
+        "vmAdminPassword": {"value": "example-test-password"},
+        "existingApplicationInsightsConnectionString": {"reference": {
+            "keyVault": {"id": f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/vault"},
+            "secretName": "insights-connection",
+        }},
+        "literal": {"value": "${LITERAL} 'quoted'"},
+    }}
+    env = environment_values(document, ENVIRONMENT)
+    assert env["AZURE_LOCATION"] == "westus3"
+    assert env["NETWORK_ISOLATION"] == "true"
+    assert env["AZURE_NETWORK_ISOLATION"] == "true"
+    assert env["DEPLOY_POSTGRESQL"] == "false"
+    assert env["DEPLOY_AZURE_FIREWALL_SUBNET"] == "null"
+    assert env["FOUNDRY_IQ_KNOWLEDGE_SOURCE_KIND"] == "searchIndex"
+    assert env["ORCHESTRATION_HOST"] == "hosted" and env["APPLICATION_MODE"] == "both"
+    assert "VM_ADMIN_PASSWORD" not in env
+    assert "example-test-password" not in json.dumps(diagnostic_parameters(document))
+    generated = render_compiled_parameters(document["parameters"], {key: "string" for key in document["parameters"]})
+    assert "example-test-password" not in generated
+    assert "readEnvironmentVariable('VM_ADMIN_PASSWORD'" in generated
+    assert "az.getSecret(" in generated and "insights-connection" in generated
+    assert "readEnvironmentVariable('LITERAL'" not in generated
+    with pytest.raises(ValueError, match="selected azd environment"):
+        environment_values(document, {**ENVIRONMENT, "AZURE_ENV_NAME": "another"})
+
+
+def test_compose_file_from_bicepparam_writes_separate_azd_input_and_redacts_secrets(tmp_path):
+    bicep_dir = tmp_path / "infra/bicep"
+    bicep_dir.mkdir(parents=True)
+    main_bicep = bicep_dir / "main.bicep"
+    main_bicep.write_text(
+        "param environmentName string\nparam location string\nparam principalId string\n"
+        "param vmAdminPassword string\nparam containerAppsList array\nparam databaseContainersList array\n",
+        encoding="utf-8",
+    )
+    editable = bicep_dir / "main.bicepparam"
+    editable.write_text("using './main.bicep'\n", encoding="utf-8")
+    generated = bicep_dir / "azd.bicepparam"
+    diagnostic = tmp_path / ".azure/main.parameters.json"
+    compiled = {"parameters": {
+        "environmentName": {"value": "fixture"},
+        "location": {"value": "swedencentral"},
+        "principalId": {"value": ""},
+        "vmAdminPassword": {"value": "example-test-password"},
+        "containerAppsList": {"value": [
+            {"name": None, "external": True, "service_name": "orchestrator", "profile_name": "main",
+             "min_replicas": 1, "max_replicas": 1, "canonical_name": "ORCHESTRATOR_APP", "roles": []},
+            {"name": None, "external": True, "service_name": "frontend", "profile_name": "main",
+             "min_replicas": 1, "max_replicas": 1, "canonical_name": "FRONTEND_APP", "roles": []},
+        ]},
+        "databaseContainersList": {"value": []},
+    }}
+    env = {**ENVIRONMENT, "ORCHESTRATION_HOST": "container_apps", "APPLICATION_MODE": "conversational"}
+    with patch("config.deployment.composition.read_parameters", return_value=copy.deepcopy(compiled)):
+        host = compose_file(
+            editable, diagnostic, env,
+            bicepparam_output=generated, bicep_file=main_bicep,
+        )
+    assert host.value == "container_apps"
+    diagnostic_text = diagnostic.read_text(encoding="utf-8")
+    assert "example-test-password" not in diagnostic_text
+    assert json.loads(diagnostic_text)["parameters"]["vmAdminPassword"]["value"] == "[secure input supplied]"
+    generated_text = generated.read_text(encoding="utf-8")
+    assert "example-test-password" not in generated_text
+    assert "param vmAdminPassword = readEnvironmentVariable('VM_ADMIN_PASSWORD', '')" in generated_text
+    assert "param principalId = readEnvironmentVariable('AZURE_PRINCIPAL_ID', '')" in generated_text
+    assert "param location = json('\"swedencentral\"')" in generated_text
+    with pytest.raises(ValueError, match="separate from the editable parameter source"):
+        compose_file(editable, diagnostic, env, bicepparam_output=editable, bicep_file=main_bicep)
+    with patch("config.deployment.composition.read_parameters", return_value=copy.deepcopy(compiled)):
+        with pytest.raises(ValueError, match="location changed"):
+            compose_file(
+                editable, diagnostic, {**env, "AZURE_LOCATION": "westus2"},
+                bicepparam_output=generated, bicep_file=main_bicep,
+            )
+
+
+def test_sync_environment_persists_changed_compiled_inputs(tmp_path):
+    source_path = tmp_path / "main.bicepparam"
+    source_path.write_text("using './main.bicep'\n", encoding="utf-8")
+    compiled = {"parameters": {
+        "environmentName": {"value": "fixture"},
+        "location": {"value": "westus3"},
+        "networkIsolation": {"value": True},
+        "vmAdminPassword": {"value": "example-test-password"},
+    }}
+    with patch("config.deployment.bicepparam.read_parameters", return_value=compiled), \
+            patch("config.deployment.bicepparam.subprocess.run") as run_mock:
+        run_mock.return_value.returncode = 0
+        sync_environment(source_path, {**ENVIRONMENT, "AZURE_LOCATION": "westus3"})
+    command = run_mock.call_args[0][0]
+    assert command[:3] == ["azd", "env", "set"]
+    assert "AZURE_LOCATION=westus3" not in command
+    assert "NETWORK_ISOLATION=true" in command
+    assert "VM_ADMIN_PASSWORD=example-test-password" in command
 
 
 def test_empty_terraform_outputs_persisted_by_azd_do_not_override_defaulted_inputs():
@@ -649,7 +774,7 @@ def test_provider_defaults_and_native_custom_path(tmp_path):
 def test_checked_in_project_selects_moved_bicep_entrypoint():
     selected = resolve_provider(ROOT)
     assert selected == {
-        "provider": "bicep", "path": "infra/bicep", "module": "main",
+        "provider": "bicep", "path": "infra/bicep", "module": "azd",
         "entrypoint": str((ROOT / "infra/bicep/main.bicep").resolve()),
     }
 

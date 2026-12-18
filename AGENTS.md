@@ -42,7 +42,8 @@ solution:
 - `manifest.json` is the authoritative Agent Landing Zone release manifest and pins the
   runtime component repositories and versions. Its `tag` also versions the
   repository-owned `infra/`, which has no separate source pin (ADR-0042).
-- `main.parameters.json` defines the Agent Landing Zone deployment topology and
+- `infra/bicep/main.bicepparam` defines Bicep deployment topology.
+  `main.parameters.json` defines the Terraform deployment topology and
   parameters.
 - Runtime application code lives in the component repositories referenced by
   `manifest.json`; do not duplicate it here.

@@ -1,241 +1,304 @@
 using './main.bicep'
 
-// Seed for azd's Bicep provider. scripts/preProvision composes .azure/main.parameters.json
-// from the root main.parameters.json and regenerates this file on every provision
-// (see config/deployment/bicepparam.py). Values are read from azd environment variables;
-// the defaults match the former ${VAR=default} placeholders.
+// Edit this file for deployment configuration. Run azd provision from the
+// repository root. The hooks compose a separate azd.bicepparam for deployment.
+// For direct resource-group deployments, pass this file to az deployment group create.
 
-param deployPostgreSql = bool(readEnvironmentVariable('DEPLOY_POSTGRESQL', 'false'))
-param postgreSqlServerName = readEnvironmentVariable('POSTGRESQL_SERVER_NAME', '')
-param postgreSqlDatabaseName = readEnvironmentVariable('POSTGRESQL_DATABASE_NAME', 'agentlz')
-param postgreSqlVersion = readEnvironmentVariable('POSTGRESQL_VERSION', '16')
-param postgreSqlTier = readEnvironmentVariable('POSTGRESQL_TIER', 'Burstable')
-param postgreSqlSkuName = readEnvironmentVariable('POSTGRESQL_SKU_NAME', 'Standard_B1ms')
-param postgreSqlStorageSizeGb = json(readEnvironmentVariable('POSTGRESQL_STORAGE_SIZE_GB', '32'))
-param postgreSqlBackupRetentionDays = json(readEnvironmentVariable('POSTGRESQL_BACKUP_RETENTION_DAYS', '7'))
-param postgreSqlHighAvailability = readEnvironmentVariable('POSTGRESQL_HIGH_AVAILABILITY', 'Disabled')
-param postgreSqlGeoRedundantBackup = bool(readEnvironmentVariable('POSTGRESQL_GEO_REDUNDANT_BACKUP', 'false'))
-param postgreSqlStorageAutoGrow = bool(readEnvironmentVariable('POSTGRESQL_STORAGE_AUTO_GROW', 'false'))
-param postgreSqlAdministratorObjectId = readEnvironmentVariable('POSTGRESQL_ADMINISTRATOR_OBJECT_ID', '')
-param postgreSqlAdministratorPrincipalName = readEnvironmentVariable('POSTGRESQL_ADMINISTRATOR_PRINCIPAL_NAME', '')
-param postgreSqlAdministratorPrincipalType = readEnvironmentVariable('POSTGRESQL_ADMINISTRATOR_PRINCIPAL_TYPE', '')
-param postgreSqlAllowedIpRanges = []
-param existingPrivateDnsZonePostgreSqlResourceId = ''
+// Choose a region that supports the selected services and model deployments.
+var deploymentLocation = 'eastus2'
 
-param environmentName = readEnvironmentVariable('AZURE_ENV_NAME', '')
-param location = readEnvironmentVariable('AZURE_LOCATION', '')
+// ----------------------------------------------------------------------
+// Deployment identity, regions and resource groups
+// ----------------------------------------------------------------------
+// Choose deploymentLocation for your workload. azd provides the selected
+// environment name and principal ID. For direct Azure CLI use, set principalId.
+// Resource-group overrides may be set explicitly or use azd's bound destinations.
+param environmentName = readEnvironmentVariable('AZURE_ENV_NAME', 'dev')
+param location = deploymentLocation
+param principalId = readEnvironmentVariable('AZURE_PRINCIPAL_ID', '')
+param principalType = 'User'
 param applicationResourceGroupName = readEnvironmentVariable('AZURE_APP_RESOURCE_GROUP', '')
 param networkResourceGroupName = readEnvironmentVariable('AZURE_NETWORK_RESOURCE_GROUP', '')
-param cosmosLocation = readEnvironmentVariable('AZURE_COSMOS_LOCATION', '')
-param searchServiceLocation = readEnvironmentVariable('AZURE_SEARCH_LOCATION', '')
-param speechServiceLocation = readEnvironmentVariable('AZURE_SPEECH_LOCATION', '')
+param cosmosLocation = deploymentLocation // Override if Cosmos DB uses another region.
+param searchServiceLocation = ''
+param speechServiceLocation = ''
+param privateEndpointLocation = ''
+param privateEndpointResourceGroupName = ''
 param deploymentTags = {}
-param principalId = readEnvironmentVariable('AZURE_PRINCIPAL_ID', '')
-param principalType = readEnvironmentVariable('AZURE_PRINCIPAL_TYPE', 'User')
-param appConfigLabel = 'agent-lz'
 param applicationId = readEnvironmentVariable('AGENTLZ_APP_ID', 'agent-lz-default')
+param appConfigLabel = 'agent-lz'
 
-param networkIsolation = bool(readEnvironmentVariable('NETWORK_ISOLATION', 'false'))
-param allowedIpRanges = []
-param privateEndpointNames = {}
-param privateEndpointLocation = readEnvironmentVariable('AZURE_PE_LOCATION', '')
-param privateEndpointResourceGroupName = readEnvironmentVariable('AZURE_PE_RESOURCE_GROUP_NAME', '')
-param vnetAddressPrefixes = ['192.168.0.0/21']
-param agentSubnetName = readEnvironmentVariable('AZURE_AGENT_SUBNET_NAME', 'agent-subnet')
-param peSubnetName = readEnvironmentVariable('AZURE_PE_SUBNET_NAME', 'pe-subnet')
-param applicationPeSubnetName = readEnvironmentVariable('AZURE_APPLICATION_PE_SUBNET_NAME', 'application-pe-subnet')
-param azureBastionSubnetName = readEnvironmentVariable('AZURE_BASTION_SUBNET_NAME', 'AzureBastionSubnet')
-param azureFirewallSubnetName = readEnvironmentVariable('AZURE_FIREWALL_SUBNET_NAME', 'AzureFirewallSubnet')
-param azureFirewallManagementSubnetName = readEnvironmentVariable('AZURE_FIREWALL_MANAGEMENT_SUBNET_NAME', 'AzureFirewallManagementSubnet')
-param gatewaySubnetName = readEnvironmentVariable('AZURE_GATEWAY_SUBNET_NAME', 'GatewaySubnet')
-param azureAppGatewaySubnetName = readEnvironmentVariable('AZURE_APP_GATEWAY_SUBNET_NAME', 'AppGatewaySubnet')
-param jumpboxSubnetName = readEnvironmentVariable('AZURE_JUMPBOX_SUBNET_NAME', 'jumpbox-subnet')
-param acaEnvironmentSubnetName = readEnvironmentVariable('AZURE_ACA_ENVIRONMENT_SUBNET_NAME', 'aca-environment-subnet')
-param devopsBuildAgentsSubnetName = readEnvironmentVariable('AZURE_DEVOPS_BUILD_AGENTS_SUBNET_NAME', 'devops-build-agents-subnet')
-param powerPlatformSubnetName = readEnvironmentVariable('AZURE_POWER_PLATFORM_SUBNET_NAME', 'powerplatform-subnet')
-param aiGatewaySubnetName = readEnvironmentVariable('AZURE_AI_GATEWAY_SUBNET_NAME', 'ai-gateway-subnet')
-param agentSubnetPrefix = readEnvironmentVariable('AZURE_AGENT_SUBNET_PREFIX', '192.168.0.0/24')
-param acaEnvironmentSubnetPrefix = readEnvironmentVariable('AZURE_ACA_ENVIRONMENT_SUBNET_PREFIX', '192.168.1.0/24')
-param peSubnetPrefix = readEnvironmentVariable('AZURE_PE_SUBNET_PREFIX', '192.168.2.0/26')
-param azureBastionSubnetPrefix = readEnvironmentVariable('AZURE_BASTION_SUBNET_PREFIX', '192.168.2.64/26')
-param azureFirewallSubnetPrefix = readEnvironmentVariable('AZURE_FIREWALL_SUBNET_PREFIX', '192.168.2.128/26')
-param azureFirewallManagementSubnetPrefix = readEnvironmentVariable('AZURE_FIREWALL_MANAGEMENT_SUBNET_PREFIX', '192.168.3.192/26')
-param gatewaySubnetPrefix = readEnvironmentVariable('AZURE_GATEWAY_SUBNET_PREFIX', '192.168.2.192/26')
-param azureAppGatewaySubnetPrefix = readEnvironmentVariable('AZURE_APP_GATEWAY_SUBNET_PREFIX', '192.168.3.0/27')
-param jumpboxSubnetPrefix = readEnvironmentVariable('AZURE_JUMPBOX_SUBNET_PREFIX', '192.168.3.64/27')
-param devopsBuildAgentsSubnetPrefix = readEnvironmentVariable('AZURE_DEVOPS_BUILD_AGENTS_SUBNET_PREFIX', '192.168.3.96/27')
-param applicationPeSubnetPrefix = readEnvironmentVariable('AZURE_APPLICATION_PE_SUBNET_PREFIX', '192.168.3.128/26')
-param powerPlatformSubnetPrefix = readEnvironmentVariable('AZURE_POWER_PLATFORM_SUBNET_PREFIX', '192.168.4.0/24')
-param aiGatewaySubnetPrefix = readEnvironmentVariable('AZURE_AI_GATEWAY_SUBNET_PREFIX', '192.168.5.0/24')
-param deployAgentSubnet = bool(readEnvironmentVariable('DEPLOY_AGENT_SUBNET', 'true'))
-param deployPeSubnet = bool(readEnvironmentVariable('DEPLOY_PE_SUBNET', 'true'))
-param deployApplicationPeSubnet = bool(readEnvironmentVariable('DEPLOY_APPLICATION_PE_SUBNET', 'true'))
-param deployAzureBastionSubnet = bool(readEnvironmentVariable('DEPLOY_AZURE_BASTION_SUBNET', 'true'))
-param deployAzureFirewallSubnet = json(readEnvironmentVariable('DEPLOY_AZURE_FIREWALL_SUBNET', 'null'))
-param deployAzureFirewallManagementSubnet = json(readEnvironmentVariable('DEPLOY_AZURE_FIREWALL_MANAGEMENT_SUBNET', 'null'))
-param deployGatewaySubnet = bool(readEnvironmentVariable('DEPLOY_GATEWAY_SUBNET', 'false'))
-param deployAppGatewaySubnet = bool(readEnvironmentVariable('DEPLOY_APP_GATEWAY_SUBNET', 'true'))
-param deployJumpboxSubnet = bool(readEnvironmentVariable('DEPLOY_JUMPBOX_SUBNET', 'true'))
-param deployAcaEnvironmentSubnet = bool(readEnvironmentVariable('DEPLOY_ACA_ENVIRONMENT_SUBNET', 'true'))
-param deployDevopsBuildAgentsSubnet = bool(readEnvironmentVariable('DEPLOY_DEVOPS_BUILD_AGENTS_SUBNET', 'true'))
-param deployPowerPlatformSubnet = bool(readEnvironmentVariable('DEPLOY_POWER_PLATFORM_SUBNET', 'true'))
-param deployAiGatewaySubnet = bool(readEnvironmentVariable('DEPLOY_AI_GATEWAY_SUBNET', 'true'))
-param deploymentMode = readEnvironmentVariable('DEPLOYMENT_MODE', 'standalone')
-param useUAI = bool(readEnvironmentVariable('USE_UAI', 'false'))
+// ----------------------------------------------------------------------
+// Resource naming
+// ----------------------------------------------------------------------
+// Empty resource names use the template's deterministic CAF or legacy naming.
+// Uncomment either advanced override only if a fixed token or cloud suffix is required.
+// param resourceToken = 'your-unique-token'
+// param acrDnsSuffix = 'azurecr.io'
+param resourceNamingMode = 'caf'
+param cafWorkloadName = ''
+param cafEnvironmentName = ''
+param cafRegionName = ''
+param cafInstance = '001'
+param aiFoundryAccountName = ''
+param aiFoundryProjectName = ''
+param aiFoundryStorageAccountName = ''
+param aiFoundrySearchServiceName = ''
+param aiFoundryCosmosDbName = ''
+param bingSearchName = ''
+param appConfigName = ''
+param appInsightsName = ''
+param containerEnvName = ''
+param containerRegistryName = ''
+param dbAccountName = ''
+param dbDatabaseName = ''
+param keyVaultName = ''
+param logAnalyticsWorkspaceName = ''
+param searchServiceName = ''
+param speechServiceName = ''
+param storageAccountName = ''
+param vnetName = ''
+
+// ----------------------------------------------------------------------
+// Component deployment and runtime configuration
+// ----------------------------------------------------------------------
+// Select the services to deploy. Container Apps require their environment.
+param deployAiFoundry = true
+param deployAfProject = true
+param deployAAfAgentSvc = true
+param deployModelDeployments = true
+param deployAiFoundrySubnet = true
+param aiFoundryDisableLocalAuth = true
+param deployGroundingWithBing = false
+param deploySearchService = true
+param deploySpeechService = false
+param speechServiceSku = 'S0'
+param deployStorageAccount = true
+param deployCosmosDb = false
+param deployKeyVault = true
+param deployAppConfig = true
+param deployAppInsights = true
+param deployLogAnalytics = true
+param deployContainerRegistry = true
+param deployContainerEnv = true
+param deployContainerApps = true
+param useUAI = false
 param useCAppAPIKey = false
 param useZoneRedundancy = false
-param enableAgenticRetrieval = bool(readEnvironmentVariable('ENABLE_AGENTIC_RETRIEVAL', 'false'))
-param retrievalBackend = readEnvironmentVariable('RETRIEVAL_BACKEND', 'foundry_iq')
-param foundryIqPattern = readEnvironmentVariable('FOUNDRY_IQ_PATTERN', 'azureBlob')
-param foundryIqKnowledgeSourceKind = readEnvironmentVariable('FOUNDRY_IQ_KNOWLEDGE_SOURCE_KIND', 'azureBlob')
-param foundryIqApiVersion = readEnvironmentVariable('FOUNDRY_IQ_API_VERSION', '2026-05-01-preview')
-param foundryIqKnowledgeRetrievalBillingPlan = readEnvironmentVariable('FOUNDRY_IQ_KNOWLEDGE_RETRIEVAL_BILLING_PLAN', 'free')
-param knowledgeBaseName = readEnvironmentVariable('KNOWLEDGE_BASE_NAME', 'knowledge-base')
-param knowledgeBaseConnectionName = readEnvironmentVariable('KNOWLEDGE_BASE_CONNECTION_NAME', 'knowledge-base-connection')
-param foundryIqKnowledgeSourceName = readEnvironmentVariable('FOUNDRY_IQ_KNOWLEDGE_SOURCE_NAME', 'knowledge-base-blob-ks')
-param foundryIqSearchIndexName = readEnvironmentVariable('FOUNDRY_IQ_SEARCH_INDEX_NAME', 'agent-lz-index')
-param foundryIqSemanticConfigurationName = readEnvironmentVariable('FOUNDRY_IQ_SEMANTIC_CONFIGURATION_NAME', 'default')
-param foundryIqSourceDataFields = ['id', 'title', 'filepath', 'url', 'content']
-param foundryIqSearchFields = ['content']
-param foundryIqBaseFilter = readEnvironmentVariable('FOUNDRY_IQ_BASE_FILTER', '')
-param foundryIqSecurityFieldName = readEnvironmentVariable('FOUNDRY_IQ_SECURITY_FIELD_NAME', 'metadata_security_id')
-param foundryIqStorageContainerName = readEnvironmentVariable('FOUNDRY_IQ_STORAGE_CONTAINER_NAME', 'documents')
-param foundryIqStorageFolderPath = readEnvironmentVariable('FOUNDRY_IQ_STORAGE_FOLDER_PATH', '')
-param foundryIqIsAdlsGen2 = bool(readEnvironmentVariable('FOUNDRY_IQ_IS_ADLS_GEN2', 'false'))
-param foundryIqContentExtractionMode = readEnvironmentVariable('FOUNDRY_IQ_CONTENT_EXTRACTION_MODE', 'standard')
-param foundryIqAiServicesEndpoint = readEnvironmentVariable('FOUNDRY_IQ_AI_SERVICES_ENDPOINT', '')
-param foundryIqIngestionPermissionOptionsJson = readEnvironmentVariable('FOUNDRY_IQ_INGESTION_PERMISSION_OPTIONS', '["rbacScope"]')
-param foundryIqFilterAddOnEnabled = bool(readEnvironmentVariable('FOUNDRY_IQ_FILTER_ADD_ON_ENABLED', 'false'))
-param foundryIqMaxOutputDocuments = readEnvironmentVariable('FOUNDRY_IQ_MAX_OUTPUT_DOCUMENTS', '')
+param appRuntimeConfigurationMode = 'appConfig'
+param additionalAppConfigurationSettings = [
+  { name: 'ORCHESTRATION_HOST', value: 'hosted', label: 'agent-lz' }
+  { name: 'APPLICATION_MODE', value: 'conversational', label: 'agent-lz' }
+  // Supply the delegated scope configured for the hosted agent.
+  { name: 'HOSTED_AGENT_RESOURCE_SCOPE', value: readEnvironmentVariable('HOSTED_AGENT_RESOURCE_SCOPE', ''), label: 'agent-lz' }
+  { name: 'DEPLOY_INGESTION_CONTAINER_APP', value: 'false', label: 'agent-lz' }
+  { name: 'ENABLE_CHAT_HISTORY', value: 'false', label: 'agent-lz' }
+  { name: 'ENABLE_USER_FEEDBACK', value: 'false', label: 'agent-lz' }
+  { name: 'ENABLE_PRIVATE_ATTACHMENTS', value: 'false', label: 'agent-lz' }
+  // Optional bundled MCP component. Uncomment both settings to configure its selection.
+  // { name: 'DEPLOY_AGENT_APP_MCP', value: 'false', label: 'agent-lz' }
+  // { name: 'MCP_TOOLSETS', value: '[]', label: 'agent-lz' }
+]
 
-param deployAiFoundry = true
-param deployModelDeployments = bool(readEnvironmentVariable('DEPLOY_MODEL_DEPLOYMENTS', 'true'))
-param deployAAfAgentSvc = bool(readEnvironmentVariable('DEPLOY_AAF_AGENT_SVC', 'true'))
+// ----------------------------------------------------------------------
+// Network topology and existing network
+// ----------------------------------------------------------------------
+// Set networkIsolation to true for private networking. Supply hub/BYO IDs as needed.
+param deploymentMode = 'standalone'
+param networkIsolation = false
+param allowedIpRanges = []
+param useExistingVNet = false
+param existingVnetResourceId = ''
+param sideBySideDeploy = true
+param deploySubnets = true
+param deployNsgs = true
+param policyManagedPrivateDns = false
+param privateEndpointNames = {}
+param hubIntegrationHubVnetResourceId = ''
+param hubIntegrationEgressNextHopIp = ''
+param hubIntegrationExistingRouteTableResourceId = ''
+param hubIntegrationCreateHubPeering = true
+param hubIntegrationPeeringAllowGatewayTransit = false
+param hubIntegrationPeeringUseRemoteGateways = false
+
+// ----------------------------------------------------------------------
+// Virtual network and subnet layout
+// ----------------------------------------------------------------------
+// Nullable firewall subnet flags follow the effective firewall configuration.
+param vnetAddressPrefixes = ['192.168.0.0/21']
+param agentSubnetName = 'agent-subnet'
+param agentSubnetPrefix = '192.168.0.0/24'
+param deployAgentSubnet = true
+param peSubnetName = 'pe-subnet'
+param peSubnetPrefix = '192.168.2.0/26'
+param deployPeSubnet = true
+param applicationPeSubnetName = 'application-pe-subnet'
+param applicationPeSubnetPrefix = '192.168.3.128/26'
+param deployApplicationPeSubnet = true
+param azureBastionSubnetName = 'AzureBastionSubnet'
+param azureBastionSubnetPrefix = '192.168.2.64/26'
+param deployAzureBastionSubnet = true
+param azureFirewallSubnetName = 'AzureFirewallSubnet'
+param azureFirewallSubnetPrefix = '192.168.2.128/26'
+param deployAzureFirewallSubnet = null
+param azureFirewallManagementSubnetName = 'AzureFirewallManagementSubnet'
+param azureFirewallManagementSubnetPrefix = '192.168.3.192/26'
+param deployAzureFirewallManagementSubnet = null
+param gatewaySubnetName = 'GatewaySubnet'
+param gatewaySubnetPrefix = '192.168.2.192/26'
+param deployGatewaySubnet = false
+param azureAppGatewaySubnetName = 'AppGatewaySubnet'
+param azureAppGatewaySubnetPrefix = '192.168.3.0/27'
+param deployAppGatewaySubnet = true
+param jumpboxSubnetName = 'jumpbox-subnet'
+param jumpboxSubnetPrefix = '192.168.3.64/27'
+param deployJumpboxSubnet = true
+param acaEnvironmentSubnetName = 'aca-environment-subnet'
+param acaEnvironmentSubnetPrefix = '192.168.1.0/24'
+param deployAcaEnvironmentSubnet = true
+param devopsBuildAgentsSubnetName = 'devops-build-agents-subnet'
+param devopsBuildAgentsSubnetPrefix = '192.168.3.96/27'
+param deployDevopsBuildAgentsSubnet = true
+param powerPlatformSubnetName = 'powerplatform-subnet'
+param powerPlatformSubnetPrefix = '192.168.4.0/24'
+param deployPowerPlatformSubnet = true
+param aiGatewaySubnetName = 'ai-gateway-subnet'
+param aiGatewaySubnetPrefix = '192.168.5.0/24'
+param deployAiGatewaySubnet = true
+
+// ----------------------------------------------------------------------
+// Firewall, NAT, Bastion and ingress
+// ----------------------------------------------------------------------
+// Null component flags use the template's topology-dependent defaults.
+param deployAzureFirewall = true
+param azureFirewallSku = 'Basic'
+param enableFirewallDnsProxy = false
+param enableAcsMediaEgress = false
+param extendFirewallForJumpboxBootstrap = true
+param extendFirewallForAcrTaskBuilds = true
+param additionalAcrTaskBuildFqdns = []
+param deployNatGateway = null
+param existingNatGatewayResourceId = ''
+param deployBastion = null
+param existingBastionResourceId = ''
+param bastionSkuName = 'Standard'
+param bastionEnableTunneling = false
+param bastionAllowedSourceIPs = []
+param publicIngress = { enabled: false }
+
+// ----------------------------------------------------------------------
+// Private DNS zone reuse
+// ----------------------------------------------------------------------
+// Supply full ARM resource IDs to reuse existing zones. Empty values use local creation when applicable.
+param existingPrivateDnsZoneCogSvcsResourceId = ''
+param existingPrivateDnsZoneOpenAiResourceId = ''
+param existingPrivateDnsZoneAiServicesResourceId = ''
+param existingPrivateDnsZoneSearchResourceId = ''
+param existingPrivateDnsZoneCosmosResourceId = ''
+param existingPrivateDnsZoneBlobResourceId = ''
+param existingPrivateDnsZoneKeyVaultResourceId = ''
+param existingPrivateDnsZoneAppConfigResourceId = ''
+param existingPrivateDnsZoneContainerAppsResourceId = ''
+param existingPrivateDnsZoneAcrResourceId = ''
+param existingPrivateDnsZoneAzureMonitorResourceId = ''
+param existingPrivateDnsZoneOmsOpsInsightsResourceId = ''
+param existingPrivateDnsZoneOdsOpsInsightsResourceId = ''
+param existingPrivateDnsZoneAzureAutomationResourceId = ''
+param existingPrivateDnsZoneAppInsightsResourceId = ''
+param existingPrivateDnsZoneDurableTaskResourceId = ''
+param existingPrivateDnsZonePostgreSqlResourceId = ''
+param dnsZoneLinkSuffix = ''
+
+// ----------------------------------------------------------------------
+// Observability and service reuse
+// ----------------------------------------------------------------------
+// For an existing Application Insights component, supply its connection string
+// securely via EXISTING_APPLICATION_INSIGHTS_CONNECTION_STRING or az.getSecret().
+param enablePrivateLogAnalytics = true
+param existingLogAnalyticsWorkspaceResourceId = ''
+param existingApplicationInsightsResourceId = ''
+param existingApplicationInsightsConnectionString = readEnvironmentVariable('EXISTING_APPLICATION_INSIGHTS_CONNECTION_STRING', '')
+param allowMixedObservabilityWorkspaces = false
+param aiSearchResourceId = ''
+param aiFoundryStorageAccountResourceId = ''
+param aiFoundryCosmosDBAccountResourceId = ''
+param keyVaultResourceId = ''
+
+// ----------------------------------------------------------------------
+// Foundry projects and hosted-agent prerequisites
+// ----------------------------------------------------------------------
+// Capability host and display-name overrides are optional.
+// Hosted agent deployment requires an immutable image digest.
+param additionalAiFoundryProjects = []
+param aiFoundryAccountCapabilityHostName = ''
+param aiFoundryProjectCapabilityHostName = ''
+param aiFoundryProjectDisplayName = null
+param aiFoundryProjectDescription = null
+param aiFoundryStorageSku = 'Standard_LRS'
+// azd derives these handoff flags from the selected native application mode.
+// The literal flags below also serve direct Azure CLI deployments.
 param prepareHostedAgent = false
-param deployDurableTaskScheduler = false
-param durableTaskSchedulerName = null
-param durableTaskHubName = readEnvironmentVariable('DURABLE_TASK_HUB_NAME', 'agent-lz')
-param durableTaskSchedulerSku = readEnvironmentVariable('DURABLE_TASK_SCHEDULER_SKU', 'Consumption')
-param durableTaskSchedulerCapacity = json(readEnvironmentVariable('DURABLE_TASK_SCHEDULER_CAPACITY', '1'))
-param existingPrivateDnsZoneDurableTaskResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_DURABLE_TASK_RESOURCE_ID', '')
-param grantHostedAgentProjectManager = bool(readEnvironmentVariable('GRANT_HOSTED_AGENT_PROJECT_MANAGER', 'true'))
-param grantProjectTraceEvaluationReader = bool(readEnvironmentVariable('GRANT_PROJECT_TRACE_EVALUATION_READER', 'false'))
-param grantProjectProtectedTraceContentReader = bool(readEnvironmentVariable('GRANT_PROJECT_PROTECTED_TRACE_CONTENT_READER', 'false'))
 param deployHostedAgent = false
+param grantHostedAgentProjectManager = true
+param grantProjectTraceEvaluationReader = false
+param grantProjectProtectedTraceContentReader = false
+param hostedAgentContainerRegistryResourceId = ''
+param hostedAgentContainerRegistryEndpoint = ''
+param hostedAgentContainerRegistryRoleAssignmentMode = 'rbac'
 param hostedAgent = {
-  name: readEnvironmentVariable('HOSTED_AGENT_NAME', 'agent-app-orchestrator')
-  image: readEnvironmentVariable('HOSTED_AGENT_IMAGE', 'agent-app-orchestrator')
-  version: readEnvironmentVariable('HOSTED_AGENT_IMAGE_VERSION', '')
-  startupCommand: readEnvironmentVariable('HOSTED_AGENT_STARTUP_COMMAND', 'python -m native.hosted')
+  name: 'agent-app-orchestrator'
+  image: 'agent-app-orchestrator'
+  version: ''
+  startupCommand: 'python -m native.hosted'
   runtime: {
-    cpu: readEnvironmentVariable('HOSTED_AGENT_CONTAINER_CPU', '2')
-    memory: readEnvironmentVariable('HOSTED_AGENT_CONTAINER_MEMORY', '4Gi')
+    cpu: '2'
+    memory: '4Gi'
   }
   protocols: [
     {
       protocol: 'responses'
-      version: readEnvironmentVariable('HOSTED_AGENT_RESPONSES_PROTOCOL_VERSION', '2.0.0')
+      version: '2.0.0'
     }
     {
       protocol: 'invocations'
-      version: readEnvironmentVariable('HOSTED_AGENT_INVOCATIONS_PROTOCOL_VERSION', '1.0.0')
+      version: '1.0.0'
     }
   ]
 }
-param deployAiFoundrySubnet = true
-param deployAppConfig = true
-param additionalAppConfigurationSettings = [
-  { name: 'ORCHESTRATION_HOST', value: readEnvironmentVariable('ORCHESTRATION_HOST', 'hosted'), label: 'agent-lz' }
-  { name: 'APPLICATION_MODE', value: readEnvironmentVariable('APPLICATION_MODE', 'conversational'), label: 'agent-lz' }
-]
-param appRuntimeConfigurationMode = readEnvironmentVariable('APP_RUNTIME_CONFIGURATION_MODE', 'appConfig')
-param deployAppInsights = true
-param deployCosmosDb = bool(readEnvironmentVariable('DEPLOY_COSMOS_DB', 'false'))
-param enableCosmosVectorSearch = false
-param cosmosAccountCapabilities = ['EnableServerless']
-param enableCosmosAnalyticalStorage = bool(readEnvironmentVariable('ENABLE_COSMOS_ANALYTICAL_STORAGE', 'false'))
-param deployContainerApps = true
-param deployContainerRegistry = true
-param deployContainerEnv = true
-param deployNsgs = true
-param deployAzureFirewall = bool(readEnvironmentVariable('DEPLOY_AZURE_FIREWALL', 'true'))
-param azureFirewallSku = readEnvironmentVariable('AZURE_FIREWALL_SKU', 'Basic')
-param enableFirewallDnsProxy = bool(readEnvironmentVariable('ENABLE_FIREWALL_DNS_PROXY', 'false'))
-param deployAcrTaskAgentPool = bool(readEnvironmentVariable('DEPLOY_ACR_TASK_AGENT_POOL', 'true'))
-param additionalAcrTaskBuildFqdns = []
-param bastionAllowedSourceIPs = []
-param bastionSkuName = readEnvironmentVariable('BASTION_SKU_NAME', 'Standard')
-param bastionEnableTunneling = bool(readEnvironmentVariable('BASTION_ENABLE_TUNNELING', 'false'))
-param enableAcsMediaEgress = bool(readEnvironmentVariable('ENABLE_ACS_MEDIA_EGRESS', 'false'))
-param publicIngress = { enabled: false }
-param deployGroundingWithBing = bool(readEnvironmentVariable('DEPLOY_GROUNDING_WITH_BING', 'false'))
-param deployKeyVault = bool(readEnvironmentVariable('DEPLOY_KEY_VAULT', 'true'))
-param deployVmKeyVault = bool(readEnvironmentVariable('DEPLOY_VM_KEY_VAULT', 'false'))
-param deployLogAnalytics = bool(readEnvironmentVariable('DEPLOY_LOG_ANALYTICS', 'true'))
-param enablePrivateLogAnalytics = bool(readEnvironmentVariable('ENABLE_PRIVATE_LOG_ANALYTICS', 'true'))
-param deploySearchService = bool(readEnvironmentVariable('DEPLOY_SEARCH_SERVICE', 'true'))
-param deploySpeechService = bool(readEnvironmentVariable('DEPLOY_SPEECH_SERVICE', 'false'))
-param speechServiceSku = readEnvironmentVariable('SPEECH_SERVICE_SKU', 'S0')
-param deployStorageAccount = bool(readEnvironmentVariable('DEPLOY_STORAGE_ACCOUNT', 'true'))
-param deployJumpbox = json(readEnvironmentVariable('DEPLOY_JUMPBOX', 'null'))
-param deployBastion = json(readEnvironmentVariable('DEPLOY_BASTION', 'null'))
-param deployNatGateway = json(readEnvironmentVariable('DEPLOY_NAT_GATEWAY', 'null'))
-param existingJumpboxResourceId = readEnvironmentVariable('EXISTING_JUMPBOX_RESOURCE_ID', '')
-param existingBastionResourceId = readEnvironmentVariable('EXISTING_BASTION_RESOURCE_ID', '')
-param existingNatGatewayResourceId = readEnvironmentVariable('EXISTING_NAT_GATEWAY_RESOURCE_ID', '')
-param existingLogAnalyticsWorkspaceResourceId = readEnvironmentVariable('EXISTING_LOG_ANALYTICS_WORKSPACE_RESOURCE_ID', '')
-param existingApplicationInsightsResourceId = readEnvironmentVariable('EXISTING_APPLICATION_INSIGHTS_RESOURCE_ID', '')
-param existingApplicationInsightsConnectionString = readEnvironmentVariable('EXISTING_APPLICATION_INSIGHTS_CONNECTION_STRING', '')
-param allowMixedObservabilityWorkspaces = bool(readEnvironmentVariable('ALLOW_MIXED_OBSERVABILITY_WORKSPACES', 'false'))
-param hubIntegrationEgressNextHopIp = readEnvironmentVariable('HUB_INTEGRATION_EGRESS_NEXT_HOP_IP', '')
-param hubIntegrationExistingRouteTableResourceId = readEnvironmentVariable('HUB_INTEGRATION_EXISTING_ROUTE_TABLE_RESOURCE_ID', '')
-param hubIntegrationHubVnetResourceId = readEnvironmentVariable('HUB_INTEGRATION_HUB_VNET_RESOURCE_ID', '')
-param hubIntegrationCreateHubPeering = bool(readEnvironmentVariable('HUB_INTEGRATION_CREATE_HUB_PEERING', 'true'))
-param hubIntegrationPeeringAllowGatewayTransit = bool(readEnvironmentVariable('HUB_INTEGRATION_PEERING_ALLOW_GATEWAY_TRANSIT', 'false'))
-param hubIntegrationPeeringUseRemoteGateways = bool(readEnvironmentVariable('HUB_INTEGRATION_PEERING_USE_REMOTE_GATEWAYS', 'false'))
 
-param existingPrivateDnsZoneCogSvcsResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_COGSVCS_RESOURCE_ID', '')
-param existingPrivateDnsZoneOpenAiResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_OPENAI_RESOURCE_ID', '')
-param existingPrivateDnsZoneAiServicesResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_AISERVICES_RESOURCE_ID', '')
-param existingPrivateDnsZoneSearchResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_SEARCH_RESOURCE_ID', '')
-param existingPrivateDnsZoneCosmosResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_COSMOS_RESOURCE_ID', '')
-param existingPrivateDnsZoneBlobResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_BLOB_RESOURCE_ID', '')
-param existingPrivateDnsZoneKeyVaultResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_KEYVAULT_RESOURCE_ID', '')
-param existingPrivateDnsZoneAppConfigResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_APPCONFIG_RESOURCE_ID', '')
-param existingPrivateDnsZoneContainerAppsResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_CONTAINERAPPS_RESOURCE_ID', '')
-param existingPrivateDnsZoneAcrResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_ACR_RESOURCE_ID', '')
-param existingPrivateDnsZoneAzureMonitorResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_AZUREMONITOR_RESOURCE_ID', '')
-param existingPrivateDnsZoneOmsOpsInsightsResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_OMSOPSINSIGHTS_RESOURCE_ID', '')
-param existingPrivateDnsZoneOdsOpsInsightsResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_ODSOPSINSIGHTS_RESOURCE_ID', '')
-param existingPrivateDnsZoneAzureAutomationResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_AZUREAUTOMATION_RESOURCE_ID', '')
-param existingPrivateDnsZoneAppInsightsResourceId = readEnvironmentVariable('EXISTING_PRIVATE_DNS_ZONE_APPINSIGHTS_RESOURCE_ID', '')
-param dnsZoneLinkSuffix = readEnvironmentVariable('DNS_ZONE_LINK_SUFFIX', '')
-param deployVM = bool(readEnvironmentVariable('DEPLOY_VM', 'true'))
-param deploySoftware = bool(readEnvironmentVariable('DEPLOY_SOFTWARE', 'true'))
+// ----------------------------------------------------------------------
+// Foundry IQ retrieval configuration
+// ----------------------------------------------------------------------
+// Change both the retrieval backend and the relevant knowledge source options as needed.
+param enableAgenticRetrieval = false
+param retrievalBackend = 'foundry_iq'
+param foundryIqPattern = 'azureBlob'
+param foundryIqKnowledgeSourceKind = '' // Derived from foundryIqPattern when empty.
+param foundryIqApiVersion = '2026-05-01-preview'
+param foundryIqKnowledgeRetrievalBillingPlan = 'free'
+param knowledgeBaseName = 'knowledge-base'
+param knowledgeBaseConnectionName = 'knowledge-base-connection'
+param foundryIqKnowledgeSourceName = 'knowledge-base-blob-ks'
+param foundryIqSearchIndexName = 'agent-lz-index'
+param foundryIqSemanticConfigurationName = 'default'
+param foundryIqSourceDataFields = ['id', 'title', 'filepath', 'url', 'content']
+param foundryIqSearchFields = ['content']
+param foundryIqBaseFilter = ''
+param foundryIqSecurityFieldName = 'metadata_security_id'
+param foundryIqStorageContainerName = 'documents'
+param foundryIqStorageFolderPath = ''
+param foundryIqIsAdlsGen2 = false
+param foundryIqContentExtractionMode = 'standard'
+param foundryIqAiServicesEndpoint = ''
+param foundryIqIngestionPermissionOptions = ['rbacScope']
+param foundryIqIngestionPermissionOptionsJson = '' // Legacy JSON override; leave empty to use the array above.
+param foundryIqFilterAddOnEnabled = false
+param foundryIqMaxOutputDocuments = ''
 
-param resourceNamingMode = readEnvironmentVariable('RESOURCE_NAMING_MODE', 'caf')
-param cafWorkloadName = readEnvironmentVariable('CAF_WORKLOAD_NAME', '')
-param cafEnvironmentName = readEnvironmentVariable('CAF_ENVIRONMENT_NAME', '')
-param cafRegionName = readEnvironmentVariable('CAF_REGION_NAME', '')
-param cafInstance = readEnvironmentVariable('CAF_INSTANCE', '001')
-
-param additionalAiFoundryProjects = []
-param aiFoundryAccountCapabilityHostName = readEnvironmentVariable('AI_FOUNDRY_ACCOUNT_CAPABILITY_HOST_NAME', '')
-param aiFoundryProjectCapabilityHostName = readEnvironmentVariable('AI_FOUNDRY_PROJECT_CAPABILITY_HOST_NAME', '')
-param aiFoundryProjectDisplayName = null
-param aiFoundryProjectDescription = null
-param aiFoundryStorageSku = 'Standard_LRS'
-param dbDatabaseThroughput = null
-
-param vmAdminPassword = readEnvironmentVariable('VM_ADMIN_PASSWORD', '')
-param vmSize = readEnvironmentVariable('VM_SIZE', 'Standard_D2s_v3')
-
-param useExistingVNet = bool(readEnvironmentVariable('USE_EXISTING_VNET', 'false'))
-param deploySubnets = bool(readEnvironmentVariable('DEPLOY_SUBNETS', 'true'))
-param sideBySideDeploy = bool(readEnvironmentVariable('SIDE_BY_SIDE', 'true'))
-param existingVnetResourceId = readEnvironmentVariable('EXISTING_VNET_RESOURCE_ID', '')
-param policyManagedPrivateDns = bool(readEnvironmentVariable('POLICY_MANAGED_PRIVATE_DNS', 'false'))
-
+// ----------------------------------------------------------------------
+// Model deployments
+// ----------------------------------------------------------------------
+// Adjust the model names, versions, SKUs and capacity for available regional quota.
 param modelDeploymentList = [
   {
     name: 'chat'
@@ -267,6 +330,14 @@ param modelDeploymentList = [
   }
 ]
 
+// ----------------------------------------------------------------------
+// Container Apps and ACR
+// ----------------------------------------------------------------------
+// Configure build agent capacity, workload profiles and application instances.
+param deployAcrTaskAgentPool = true
+param acrTaskAgentPoolName = 'build-pool'
+param acrTaskAgentPoolTier = 'S1'
+param acrTaskAgentPoolCount = 1
 param workloadProfiles = [
   {
     name: 'Consumption'
@@ -279,66 +350,6 @@ param workloadProfiles = [
     maximumCount: 1
   }
 ]
-
-param storageAccountContainersList = [
-  {
-    name: 'documents-images'
-    canonical_name: 'DOCUMENTS_IMAGES_STORAGE_CONTAINER'
-  }
-  {
-    name: 'documents'
-    canonical_name: 'DOCUMENTS_STORAGE_CONTAINER'
-  }
-  {
-    name: 'conversation-cache'
-    canonical_name: 'CONVERSATION_CACHE_STORAGE_CONTAINER'
-  }
-  {
-    name: 'conversation-documents'
-    canonical_name: 'CONVERSATION_DOCUMENTS_STORAGE_CONTAINER'
-  }
-  {
-    name: 'nl2sql'
-    canonical_name: 'NL2SQL_STORAGE_CONTAINER'
-  }
-]
-
-param databaseContainersList = [
-  {
-    name: 'conversations'
-    canonical_name: 'CONVERSATIONS_DATABASE_CONTAINER'
-    partitionKey: '/principal_id'
-    indexingPolicy: {
-      compositeIndexes: [
-        [
-          { path: '/isDeleted', order: 'Ascending' }
-          { path: '/_ts', order: 'Descending' }
-        ]
-        [
-          { path: '/isDeleted', order: 'Ascending' }
-          { path: '/name', order: 'Ascending' }
-          { path: '/_ts', order: 'Descending' }
-        ]
-      ]
-    }
-  }
-  {
-    name: 'datasources'
-    canonical_name: 'DATASOURCES_DATABASE_CONTAINER'
-    partitionKey: '/id'
-  }
-  {
-    name: 'prompts'
-    canonical_name: 'PROMPTS_CONTAINER'
-    partitionKey: '/id'
-  }
-  {
-    name: 'mcp'
-    canonical_name: 'MCP_CONTAINER'
-    partitionKey: '/id'
-  }
-]
-
 param containerAppsList = [
   {
     name: null
@@ -408,3 +419,122 @@ param containerAppsList = [
     ]
   }
 ]
+
+// ----------------------------------------------------------------------
+// Durable Task Scheduler
+// ----------------------------------------------------------------------
+param deployDurableTaskScheduler = false
+param durableTaskSchedulerName = null
+param durableTaskHubName = 'agent-lz'
+param durableTaskSchedulerSku = 'Consumption'
+param durableTaskSchedulerCapacity = 1
+
+// ----------------------------------------------------------------------
+// Storage and Cosmos DB
+// ----------------------------------------------------------------------
+// Leave throughput null for serverless Cosmos DB accounts.
+param storageAccountNetworkAclsBypass = 'AzureServices'
+param storageAccountResourceAccessRules = []
+param storageAccountAllowSharedKeyAccess = true
+param storageAccountContainersList = [
+  {
+    name: 'documents-images'
+    canonical_name: 'DOCUMENTS_IMAGES_STORAGE_CONTAINER'
+  }
+  {
+    name: 'documents'
+    canonical_name: 'DOCUMENTS_STORAGE_CONTAINER'
+  }
+  {
+    name: 'conversation-cache'
+    canonical_name: 'CONVERSATION_CACHE_STORAGE_CONTAINER'
+  }
+  {
+    name: 'conversation-documents'
+    canonical_name: 'CONVERSATION_DOCUMENTS_STORAGE_CONTAINER'
+  }
+  {
+    name: 'nl2sql'
+    canonical_name: 'NL2SQL_STORAGE_CONTAINER'
+  }
+]
+param cosmosAccountCapabilities = ['EnableServerless']
+param enableCosmosVectorSearch = false
+param enableCosmosAnalyticalStorage = false
+param dbDatabaseThroughput = null
+param databaseContainersList = [
+  {
+    name: 'conversations'
+    canonical_name: 'CONVERSATIONS_DATABASE_CONTAINER'
+    partitionKey: '/principal_id'
+    indexingPolicy: {
+      compositeIndexes: [
+        [
+          { path: '/isDeleted', order: 'Ascending' }
+          { path: '/_ts', order: 'Descending' }
+        ]
+        [
+          { path: '/isDeleted', order: 'Ascending' }
+          { path: '/name', order: 'Ascending' }
+          { path: '/_ts', order: 'Descending' }
+        ]
+      ]
+    }
+  }
+  {
+    name: 'datasources'
+    canonical_name: 'DATASOURCES_DATABASE_CONTAINER'
+    partitionKey: '/id'
+  }
+  {
+    name: 'prompts'
+    canonical_name: 'PROMPTS_CONTAINER'
+    partitionKey: '/id'
+  }
+  {
+    name: 'mcp'
+    canonical_name: 'MCP_CONTAINER'
+    partitionKey: '/id'
+  }
+]
+
+// ----------------------------------------------------------------------
+// PostgreSQL
+// ----------------------------------------------------------------------
+// If enabled, provide the administrator object ID, principal name and principal type.
+param deployPostgreSql = false
+param postgreSqlServerName = ''
+param postgreSqlDatabaseName = 'agentlz'
+param postgreSqlVersion = '16'
+param postgreSqlTier = 'Burstable'
+param postgreSqlSkuName = 'Standard_B1ms'
+param postgreSqlStorageSizeGb = 32
+param postgreSqlBackupRetentionDays = 7
+param postgreSqlHighAvailability = 'Disabled'
+param postgreSqlGeoRedundantBackup = false
+param postgreSqlStorageAutoGrow = false
+param postgreSqlAdministratorObjectId = ''
+param postgreSqlAdministratorPrincipalName = ''
+param postgreSqlAdministratorPrincipalType = ''
+param postgreSqlAllowedIpRanges = []
+
+// ----------------------------------------------------------------------
+// Jumpbox VM
+// ----------------------------------------------------------------------
+// Null deployJumpbox follows networkIsolation and the legacy deployVM flag.
+// If a jumpbox will be created, supply a secure password through VM_ADMIN_PASSWORD
+// or replace the vmAdminPassword assignment with a Key Vault reference, for example:
+// param vmAdminPassword = az.getSecret('<subscription-id>', '<vault-rg>', '<vault-name>', '<secret-name>')
+param deployJumpbox = null
+param existingJumpboxResourceId = ''
+param deployVM = true
+param deployVmKeyVault = false
+param deploySoftware = true
+param vmName = ''
+param vmUserName = ''
+param vmAdminPassword = readEnvironmentVariable('VM_ADMIN_PASSWORD', '')
+param vmSize = 'Standard_D2s_v3'
+param vmImagePublisher = 'MicrosoftWindowsServer'
+param vmImageOffer = 'WindowsServer'
+param vmImageSku = '2022-datacenter-azure-edition'
+param vmImageVersion = 'latest'

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Mapping
 
 from config.deployment.app_settings import substitute_values
+from config.deployment.bicepparam import read_parameters
 
 LOGGER = logging.getLogger(__name__)
 ENVIRONMENT_KEYS = {
@@ -86,8 +87,8 @@ def main() -> int:
     parser.add_argument("--input", type=Path, required=True)
     args = parser.parse_args()
     try:
-        document = json.loads(args.input.read_text(encoding="utf-8"))
-        source = {name: entry["value"] for name, entry in document["parameters"].items()}
+        document = read_parameters(args.input, os.environ)
+        source = {name: entry["value"] for name, entry in document["parameters"].items() if "value" in entry}
         resolved = resolve_firewall_inputs(source, os.environ)
         for name, value in resolved.items():
             serialized = (

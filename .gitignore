@@ -98,11 +98,11 @@ venv.bak/
 
 # Rope project settings
 .ropeproject
-# infra/bicep/main.bicepparam is a tracked seed so azd can initialize the Bicep
-# provider in a fresh clone; scripts/preProvision regenerates it on every
-# provision from .azure/main.parameters.json and marks it skip-worktree so the
-# regenerated file does not show in git status. To commit seed changes, first run:
-#   git update-index --no-skip-worktree infra/bicep/main.bicepparam
+# infra/bicep/main.bicepparam is the editable Bicep declaration.
+# infra/bicep/azd.bicepparam is a tracked bootstrap file that the provisioning
+# hook regenerates for the selected environment and marks skip-worktree.
+# To commit bootstrap changes, first run:
+#   git update-index --no-skip-worktree infra/bicep/azd.bicepparam
 
 # Compiled Bicep output, composed parameters, and Terraform's diagnostic-only preflight parameters.
 infra/**/main.json

@@ -15,12 +15,24 @@ import re
 from typing import Mapping, TypedDict
 
 from config.deployment.input_types import INPUT_TYPES
+from config.deployment.bicepparam import diagnostic_parameters, read_parameters
 from config.deployment.resolution import resolve_parameters
 from config.deployment.resource_groups import resolve_resource_groups
 from config.deployment.presentation_settings import KEY as PRESENTATION_KEY, validate_settings
 from config.deployment.terraform_inputs import _native_value, _substitute, _unset_placeholder
 
 OWNERSHIP_PATH = Path(__file__).with_name("appconfig_ownership.json")
+
+
+def read_declaration(source: Path, environment: Mapping[str, str]) -> dict:
+    try:
+        return read_parameters(source, environment)
+    except (OSError, ValueError):
+        raise ValueError(
+            "Cannot read the declared runtime parameter source. Restore the parameter file "
+            "or supply --input with the same private declaration used for provision; "
+            "a clean runner must not reconstruct missing intent from defaults or Terraform state."
+        ) from None
 
 
 class Setting(TypedDict):
@@ -78,6 +90,7 @@ class RuntimeIntent:
 
 def resolve_declared_parameters(
     parameter_source: Path, environment: Mapping[str, str],
+    *, document: dict | None = None,
 ) -> dict[str, object]:
     """Resolve original typed declarations without state, store or Azure access."""
     if not environment or any(
@@ -89,14 +102,9 @@ def resolve_declared_parameters(
     if not environment.get("AZURE_ENV_NAME"):
         raise ValueError("Select an azd environment before resolving runtime intent.")
     groups = resolve_resource_groups(environment)
-    try:
-        document = json.loads(parameter_source.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        raise ValueError(
-            "Cannot read the declared runtime parameter source. Restore main.parameters.json "
-            "or supply --input with the same private declaration used for provision; "
-            "a clean runner must not reconstruct missing intent from defaults or Terraform state."
-        ) from None
+    document = document if document is not None else read_declaration(parameter_source, environment)
+    if parameter_source.suffix.lower() == ".bicepparam":
+        document = diagnostic_parameters(document)
     entries = document.get("parameters") if isinstance(document, dict) else None
     if not isinstance(entries, dict) or any(
         not isinstance(entry, dict) or "value" not in entry for entry in entries.values()
@@ -104,10 +112,13 @@ def resolve_declared_parameters(
         raise ValueError("Declared runtime source must be a parameter document with value entries.")
     # azd omits a parameter whose placeholder is unset and has no default, so
     # the foundation applies its declared default. Resolve the same way.
-    source = _substitute({
+    native_source = parameter_source.suffix.lower() == ".bicepparam"
+    source = {
         name: entry["value"] for name, entry in entries.items()
-        if not _unset_placeholder(entry["value"], environment)
-    }, environment)
+        if native_source or not _unset_placeholder(entry["value"], environment)
+    }
+    if not native_source:
+        source = _substitute(source, environment)
     if source.keys() - INPUT_TYPES.keys() - {"aiFoundryLocation"}:
         raise ValueError("Unknown infrastructure input in the declared runtime source.")
     alias = source.pop("aiFoundryLocation", "")
@@ -123,17 +134,18 @@ def resolve_declared_parameters(
         declared = native.get(name)
         if declared and declared.casefold() != selected.casefold():
             raise ValueError("Declared runtime source conflicts with the selected resource-group binding.")
+        if native_source and not declared:
+            native[name] = selected
     return resolve_parameters(native, environment)
 
 
 def resolve_intent(parameter_source: Path, environment: Mapping[str, str]) -> RuntimeIntent:
     """Resolve the same typed declaration/application intent, without provisioning."""
-    resolved = resolve_declared_parameters(parameter_source, environment)
-    document = json.loads(parameter_source.read_text(encoding="utf-8-sig"))
-    explicit_values = _substitute(
-        document["parameters"].get("additionalAppConfigurationSettings", {"value": []})["value"],
-        environment,
-    )
+    document = read_declaration(parameter_source, environment)
+    resolved = resolve_declared_parameters(parameter_source, environment, document=document)
+    explicit_values = document["parameters"].get("additionalAppConfigurationSettings", {"value": []})["value"]
+    if parameter_source.suffix.lower() != ".bicepparam":
+        explicit_values = _substitute(explicit_values, environment)
     label = resolved.get("appConfigLabel", "agent-lz")
     if not isinstance(label, str):
         raise ValueError("appConfigLabel must be a string.")

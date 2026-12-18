@@ -36,10 +36,11 @@ def fingerprint(value: object) -> str:
 
 def declaration_plan(
     root: Path, environment: Mapping[str, str], source: Mapping[str, object],
+    *, native_inputs: bool = False,
 ) -> dict[str, Any]:
     """Follow the selected application's declared consumers and composed services."""
     selected = validate_definition(load_selected_definition(environment, root), root)
-    composed = compose_parameters(source, environment)
+    composed = compose_parameters(source, environment, native_inputs=native_inputs)
     services = {
         app["service_name"]
         for app in composed["parameters"]["containerAppsList"]["value"]

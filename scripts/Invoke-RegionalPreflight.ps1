@@ -11,8 +11,8 @@
     Agent Landing Zone repository root. Defaults to the parent folder of this script.
 
 .PARAMETER ParameterFile
-    Effective main.parameters.json file to evaluate. Defaults to the root
-    main.parameters.json.
+    Effective parameter document to evaluate. The Bicep pre-provision hook
+    supplies the composed diagnostic document; other callers can pass their own.
 
 .PARAMETER SubscriptionId
     Subscription to check. Defaults to AZURE_SUBSCRIPTION_ID from azd env, then
@@ -596,7 +596,12 @@ function Test-ModelReadiness {
 }
 
 if ([string]::IsNullOrWhiteSpace($ParameterFile)) {
-    $ParameterFile = Join-Path $ProjectRoot 'main.parameters.json'
+    $compiledParameters = Join-Path $ProjectRoot '.azure/main.parameters.json'
+    $ParameterFile = if (Test-Path -LiteralPath $compiledParameters -PathType Leaf) {
+        $compiledParameters
+    } else {
+        Join-Path $ProjectRoot 'main.parameters.json'
+    }
 }
 
 Write-Host 'Agent Landing Zone regional preflight'

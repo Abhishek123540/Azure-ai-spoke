@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -16,7 +17,10 @@ from config.deployment.app_settings import merge_app_configuration_settings, sub
 from config.deployment.existing_images import apply_existing_images, discover_existing_images
 from config.deployment.resource_groups import resource_group_for
 from config.deployment import mcp_config
-from config.deployment.bicepparam import declared_parameters, render_bicepparam
+from config.deployment.bicepparam import (
+    declared_parameters, diagnostic_parameters, environment_values, read_parameters,
+    render_bicepparam, render_compiled_parameters,
+)
 from config.deployment.firewall import resolve_firewall_inputs
 from config.deployment.postgresql import resolve_inputs as resolve_postgresql_inputs
 from config.deployment.capability_hosts import resolve_inputs as resolve_capability_host_inputs
@@ -398,6 +402,7 @@ def custom_container_apps(
 def compose_parameters(
     source: Mapping[str, object], environment: Mapping[str, str], *,
     expected_hosted_source_commit: str | None = None,
+    native_inputs: bool = False,
 ) -> dict[str, object]:
     result = copy.deepcopy(source)
     parameters = result.get("parameters")
@@ -405,7 +410,7 @@ def compose_parameters(
         raise ValueError("Parameter document must contain a 'parameters' object.")
     values = {name: entry.get("value") if isinstance(entry, dict) else None
               for name, entry in parameters.items()}
-    if "additionalAppConfigurationSettings" in values:
+    if "additionalAppConfigurationSettings" in values and not native_inputs:
         values["additionalAppConfigurationSettings"] = substitute_values(values["additionalAppConfigurationSettings"], environment)
     private_endpoint_names = resolve_private_endpoint_names(values.get("privateEndpointNames"), environment)
     parameters.update({name: {"value": value} for name, value in _resolve_application_overrides(
@@ -545,6 +550,13 @@ def _resolve_application_overrides(
     }
     if bundled and (deploy_mcp or mcp_config.retained_catalog(environment)):
         settings.update(mcp_config.settings(environment))
+    elif bundled and any(
+        item.get("name") in {mcp_config.DEPLOY_AGENT_APP_MCP, "MCP_TOOLSETS"}
+        for item in source.get("additionalAppConfigurationSettings", [])
+        if isinstance(item, dict)
+    ):
+        # An explicit disabled selection remains a valid declaration.
+        settings.update(mcp_config.settings(environment))
     elif not bundled and "MCP_TOOLSETS" in environment:
         settings["MCP_TOOLSETS"] = json.dumps(mcp_config.toolsets(environment))
     if (environment.get("SEARCH_RAG_INDEX_NAME") or "").strip():
@@ -565,18 +577,51 @@ def compose_file(
     bicepparam_output: Path | None = None,
     bicep_file: Path | None = None,
 ) -> OrchestrationHost:
-    source = json.loads(input_path.read_text(encoding="utf-8-sig"))
-    composed = compose_parameters(source, environment, expected_hosted_source_commit=expected_hosted_source_commit)
+    if bicepparam_output is not None and input_path.resolve() == bicepparam_output.resolve():
+        raise ValueError("The generated deployment input must be separate from the editable parameter source.")
+    source = read_parameters(input_path, environment)
+    native = input_path.suffix.lower() == ".bicepparam"
+    if native:
+        environment_values(source, environment)
+        for name, key in (
+            ("location", "AZURE_LOCATION"),
+            ("applicationResourceGroupName", "AZURE_APP_RESOURCE_GROUP"),
+            ("networkResourceGroupName", "AZURE_NETWORK_RESOURCE_GROUP"),
+            ("environmentName", "AZURE_ENV_NAME"),
+        ):
+            value = source["parameters"].get(name, {}).get("value")
+            if value and environment.get(key) and value.casefold() != environment[key].casefold():
+                raise ValueError(f"{name} changed after the environment was prepared. Rerun azd provision.")
+            if not value and environment.get(key):
+                source["parameters"][name] = {"value": environment[key]}
+    composed = compose_parameters(
+        source, environment, expected_hosted_source_commit=expected_hosted_source_commit,
+        native_inputs=native,
+    )
     if existing_images:
         for service in apply_existing_images(composed["parameters"]["containerAppsList"]["value"], existing_images):
             print(f"Preserving deployed image for {service}.", file=sys.stderr)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(composed, indent=2) + "\n", encoding="utf-8")
+    output_path.write_text(
+        json.dumps(diagnostic_parameters(composed) if native else composed, indent=2) + "\n",
+        encoding="utf-8",
+    )
     if bicepparam_output is not None and bicep_file is not None:
         bicepparam_output.parent.mkdir(parents=True, exist_ok=True)
-        bicepparam_output.write_text(
-            render_bicepparam(composed["parameters"], declared_parameters(bicep_file)), encoding="utf-8"
-        )
+        renderer = render_compiled_parameters if native else render_bicepparam
+        rendered = renderer(composed["parameters"], declared_parameters(bicep_file))
+        # Publish a complete generated file even if a retry interrupts writing.
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=bicepparam_output.parent, delete=False,
+            ) as stream:
+                temporary = Path(stream.name)
+                stream.write(rendered)
+            temporary.replace(bicepparam_output)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
     return resolve_mode(environment)
 
 
@@ -586,7 +631,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--hosted-source-commit", default=None)
     parser.add_argument("--no-preserve-images", action="store_true", help="Do not keep currently deployed Container Apps images (#708).")
-    parser.add_argument("--bicepparam-output", type=Path, default=None, help="Also write main.bicepparam for azd's Bicep provider.")
+    parser.add_argument("--bicepparam-output", type=Path, default=None, help="Also write the generated .bicepparam file for azd's Bicep provider.")
     parser.add_argument("--bicep-file", type=Path, default=None, help="Bicep entry point whose declared parameters the .bicepparam keeps.")
     args = parser.parse_args()
     if (args.bicepparam_output is None) != (args.bicep_file is None):

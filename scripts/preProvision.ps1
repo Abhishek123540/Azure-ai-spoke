@@ -75,10 +75,6 @@ $manifestSource = Join-Path $projectRoot "manifest.json"
 Import-AzdEnvironment
 # END azd environment import
 
-# Resolve current-product intent before any Azure change; obsolete inputs fail closed.
-Invoke-PythonModule -ModuleName 'config.deployment.topology' -Arguments @('--describe') | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Error "Native application selection failed; provisioning has not started."; exit $LASTEXITCODE }
-
 # BEGIN infrastructure provider validation
 $providerOutput = Invoke-PythonModule -ModuleName 'config.deployment.provider' -Arguments @('--repo-root', $projectRoot)
 if ($LASTEXITCODE -ne 0) {
@@ -103,15 +99,32 @@ $infrastructureProvider = $providerProperty.Value
 
 # Use azd's selected path/module for Bicep, not a second hardcoded entry point.
 # Terraform's envelope is diagnostic-only and never a native provider input.
+$parameterSource = Join-Path $projectRoot 'main.parameters.json'
+$nativeParameterSource = $infrastructureProvider -eq 'bicep' -and $providerConfiguration.module -eq 'azd'
 if ($infrastructureProvider -eq 'bicep') {
     $bicepDirectory = [IO.Path]::GetFullPath($providerConfiguration.path, $projectRoot)
     $mainBicep = Join-Path $bicepDirectory "$($providerConfiguration.module).bicep"
-    # The composed parameters stay in .azure/ (git-ignored); the tracked-path main.bicepparam is what azd reads.
+    if ($nativeParameterSource) {
+        $mainBicep = Join-Path $bicepDirectory 'main.bicep'
+        $parameterSource = Join-Path $bicepDirectory 'main.bicepparam'
+    }
+    # The compiled diagnostic parameters stay under .azure.
     $parameterDestination = Join-Path $projectRoot '.azure/main.parameters.json'
     $bicepParameterDestination = Join-Path $bicepDirectory "$($providerConfiguration.module).bicepparam"
 } else {
     $parameterDestination = Join-Path $infraDir 'shared/main.parameters.json'
 }
+
+if ($nativeParameterSource) {
+    Write-Host "Loading deployment configuration from main.bicepparam..." -ForegroundColor Cyan
+    Invoke-PythonModule -ModuleName 'config.deployment.bicepparam' -Arguments @('--input', $parameterSource, '--sync-environment')
+    if ($LASTEXITCODE -ne 0) { Write-Error "Bicep parameter preparation failed; provisioning has not started."; exit $LASTEXITCODE }
+    Import-AzdEnvironment
+}
+
+# Resolve current-product intent before any Azure change; obsolete inputs fail closed.
+Invoke-PythonModule -ModuleName 'config.deployment.topology' -Arguments @('--describe') | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Error "Native application selection failed; provisioning has not started."; exit $LASTEXITCODE }
 
 #-------------------------------------------------------------------------------
 # Application definition: validate and bind before any Azure change.
@@ -164,6 +177,7 @@ if ($resourceGroupExitCode -ne 0) {
     Write-Host "Error: Resource-group destination preparation failed. Review the reported configuration or access error; no automatic cleanup is performed." -ForegroundColor Red
     exit $resourceGroupExitCode
 }
+if ($nativeParameterSource) { Import-AzdEnvironment }
 $resourceGroups = ($resourceGroupOutput -join "`n") | ConvertFrom-Json
 foreach ($entry in @{
     AZURE_RESOURCE_GROUP = $resourceGroups.foundry
@@ -187,8 +201,6 @@ if ($infrastructureProvider -eq 'bicep' -and -not (Test-Path -LiteralPath $mainB
     Write-Host "Error: $mainBicep was not found. Restore the configured infrastructure entry point from source control." -ForegroundColor Red
     exit 1
 }
-
-$parameterSource = Join-Path $projectRoot "main.parameters.json"
 
 # Persist canonical host/mode and independent features using the shared resolver.
 Write-Host "Resolving native application host and mode..." -ForegroundColor Cyan
@@ -251,7 +263,7 @@ foreach ($prop in $mcpCapture.PSObject.Properties) {
 Write-Host "Composing Agent Landing Zone deployment mode..." -ForegroundColor Cyan
 # azd resolved $(secretOrRandomPassword) for JSON inputs; generate and persist the VM admin
 # password once so main.bicepparam can read it from the azd environment.
-if (-not $env:VM_ADMIN_PASSWORD) {
+if ($infrastructureProvider -eq 'bicep' -and -not $env:VM_ADMIN_PASSWORD) {
     $classes = @('ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!#%+-=?@^_')
     $all = $classes -join ''
     $chars = [System.Collections.Generic.List[char]]::new()
@@ -331,13 +343,17 @@ Invoke-PythonModule -ModuleName 'config.deployment.egress' -Arguments @('--plan'
 if ($LASTEXITCODE -ne 0) { Write-Error "Component egress planning failed; provisioning has not started."; exit $LASTEXITCODE }
 # END component runtime egress
 
-# The generated infra/bicep/main.bicepparam is environment-specific; hide local
-# regeneration from git status so the committed seed stays untouched.
+# The generated deployment parameter file is environment-specific.
 if ($infrastructureProvider -eq 'bicep' -and (Get-Command git -ErrorAction SilentlyContinue)) {
-    $bicepParameterRelative = 'infra/bicep/main.bicepparam'
+    $bicepParameterRelative = [IO.Path]::GetRelativePath($projectRoot, $bicepParameterDestination).Replace('\', '/')
     try {
         $inWorkTree = (& git -C $projectRoot rev-parse --is-inside-work-tree 2>$null)
         if ($LASTEXITCODE -eq 0 -and $inWorkTree -eq 'true') {
+            if ($nativeParameterSource) {
+                $sourceRelative = [IO.Path]::GetRelativePath($projectRoot, $parameterSource).Replace('\', '/')
+                & git -C $projectRoot ls-files --error-unmatch $sourceRelative *> $null
+                if ($LASTEXITCODE -eq 0) { & git -C $projectRoot update-index --no-skip-worktree $sourceRelative *> $null }
+            }
             & git -C $projectRoot ls-files --error-unmatch $bicepParameterRelative *> $null
             if ($LASTEXITCODE -eq 0) {
                 & git -C $projectRoot update-index --skip-worktree $bicepParameterRelative *> $null

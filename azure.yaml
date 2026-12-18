@@ -6,7 +6,7 @@ metadata:
 infra:
   provider: bicep
   path: infra/bicep
-  module: main  
+  module: azd
 hooks:
   predown:
     posix:
